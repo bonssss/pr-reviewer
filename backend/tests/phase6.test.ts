@@ -152,7 +152,7 @@ describe('Phase 6: Web Dashboard Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('text/html');
-      expect(res.text).toContain('AI Pull Request Reviewer - Dashboard');
+      expect(res.text).toContain('<title>Preglance</title>');
       expect(res.text).toContain('view-overview');
       expect(res.text).toContain('view-repositories');
       expect(res.text).toContain('view-pull-requests');
@@ -165,7 +165,7 @@ describe('Phase 6: Web Dashboard Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('text/html');
-      expect(res.text).toContain('AI PR Reviewer');
+      expect(res.text).toContain('<title>Preglance</title>');
     });
 
     it('GET / with Accept: application/json should return JSON API metadata', async () => {
@@ -175,7 +175,7 @@ describe('Phase 6: Web Dashboard Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('application/json');
-      expect(res.body.name).toBe('AI-Powered GitHub Pull Request Reviewer API');
+      expect(res.body.name).toBe('Preglance API');
       expect(res.body.dashboard).toBe('/dashboard');
     });
   });

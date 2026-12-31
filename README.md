@@ -1,6 +1,8 @@
-# 🤖 AI-Powered GitHub Pull Request Reviewer
+# <img src="frontend/icons/logo.svg" width="32" alt=""> Preglance
 
-An AI reviewer that analyses pull requests, finds bugs and security problems, and
+**Know the risk before you merge.**
+
+Preglance is an AI reviewer that analyses pull requests, finds bugs and security problems, and
 publishes actionable inline comments on GitHub. It ships with a tenant-aware
 REST API, a hardened webhook pipeline, an asynchronous review worker, and a
 small static dashboard.

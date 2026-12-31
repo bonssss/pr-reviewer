@@ -258,7 +258,7 @@ describe('Phase 7: End-to-End Pull Request Review Lifecycle Test', () => {
     // 3. Static Web Dashboard Delivery
     const htmlRes = await request(app).get('/dashboard');
     expect(htmlRes.status).toBe(200);
-    expect(htmlRes.text).toContain('AI Pull Request Reviewer - Dashboard');
+    expect(htmlRes.text).toContain('<title>Preglance</title>');
   });
 
   it('Step 7: Developer requests manual re-review, initiating new session', async () => {

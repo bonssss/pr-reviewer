@@ -1084,7 +1084,7 @@ describe('Security & Hardening', () => {
 
       const json = await request(app).get('/').set('Accept', 'application/json');
       expect(json.status).toBe(200);
-      expect(json.body.name).toContain('GitHub Pull Request Reviewer');
+      expect(json.body.name).toBe('Preglance API');
     });
 
     it('returns a consistent JSON shape for unknown routes and malformed JSON', async () => {
