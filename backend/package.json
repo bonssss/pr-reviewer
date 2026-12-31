@@ -1,7 +1,7 @@
 {
   "name": "pr-reviewer-backend",
   "version": "1.0.0",
-  "description": "AI-powered GitHub Pull Request Reviewer Backend Service",
+  "description": "Preglance API: reviews GitHub pull requests with AI",
   "main": "dist/server.js",
   "type": "commonjs",
   "scripts": {
