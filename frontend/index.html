@@ -16,7 +16,7 @@
     <div class="gate-text">
       <p class="brand"><span class="mark" aria-hidden="true"></span>AI PR Reviewer</p>
       <h1>Know which pull requests are risky before you merge</h1>
-      <p>Every pull request gets a risk score from 0 to 100 and comments on the exact lines that need work, posted to GitHub and collected here.</p>
+      <p>The moment a pull request opens, the reviewer posts a walkthrough, a risk score and comments on the exact lines that need work.</p>
       <p id="auth-error" class="gate-error" role="alert" hidden></p>
       <button data-action="login" class="btn btn-primary btn-large">
         <svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
@@ -25,19 +25,23 @@
       <p class="gate-note">You only see repositories your GitHub account can access.</p>
     </div>
     <figure class="slab gate-sample">
-      <figcaption>Example finding</figcaption>
-      <p class="gate-file"><code>src/orders/search.ts</code></p>
-      <div class="code"><div>
-        <div class="line" data-type="ctx"><span>41</span><span></span><code>  if (!term) return [];</code></div>
-        <div class="line" data-type="del"><span>42</span><span>−</span><code>  return orders.findByEmail(term);</code></div>
-        <div class="line" data-type="add" data-target><span>42</span><span>+</span><code>  return db.query("… email = '" + term + "'");</code></div>
-        <div class="line" data-type="ctx"><span>43</span><span></span><code>}</code></div>
-      </div></div>
-      <div class="gate-finding">
+      <figcaption>On your pull request, automatically</figcaption>
+      <div class="gate-card">
+        <code>src/orders/search.ts</code>
+        <div class="code"><div>
+          <div class="line" data-type="ctx"><span>41</span><span></span><code>  if (!term) return [];</code></div>
+          <div class="line" data-type="del"><span>42</span><span>−</span><code>  return findByEmail(term);</code></div>
+          <div class="line" data-type="add" data-target><span>42</span><span>+</span><code>  return db.query(sql + term);</code></div>
+          <div class="line" data-type="ctx"><span>43</span><span></span><code>}</code></div>
+        </div></div>
         <span class="severity" data-severity="CRITICAL">Critical</span>
         <strong>User input is concatenated into a SQL query</strong>
         <p>A crafted search term can return every customer’s orders. Bind it as a parameter instead.</p>
       </div>
+      <ul class="gate-steps">
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg>One walkthrough comment, updated on every push</li>
+        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg>Fixes you can commit with one click</li>
+      </ul>
     </figure>
   </section>
 
@@ -62,6 +66,7 @@
       <section id="view-overview" class="view" hidden>
         <div class="slab hero">
           <div class="hero-head">
+            <div id="hero-chips" class="chips"></div>
             <h1 id="hero-title" tabindex="-1">Loading your reviews</h1>
             <p>Risk of each reviewed pull request, oldest to newest</p>
           </div>

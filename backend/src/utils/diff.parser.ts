@@ -248,6 +248,82 @@ export class DiffParser {
   }
 
   /**
+   * Finds the exact lines a suggested fix replaces, and returns the fix ready
+   * to be committed. The model quotes the code it wants to replace; the quote
+   * must match the new file line for line, otherwise null is returned. Models
+   * miscount lines, so the match nearest to `lineNumber` wins.
+   */
+  public static locateReplacement(
+    patch: string | undefined,
+    lineNumber: number,
+    original: string | null | undefined,
+    suggestion: string | null | undefined
+  ): { startLine: number; endLine: number; code: string } | null {
+    if (!patch || !original?.trim() || suggestion === null || suggestion === undefined) return null;
+
+    const toLines = (code: string) =>
+      code
+        .replace(/^\s*```[^\n]*\n([\s\S]*?)\n?```\s*$/, '$1')
+        .replace(/\r/g, '')
+        .replace(/^(?:[ \t]*\n)+|\s+$/g, '')
+        .split('\n');
+    const wanted = toLines(original);
+    const replacement = toLines(suggestion);
+
+    // New-file lines of the patch. A hunk header leaves a gap in the numbers.
+    const lines: Array<{ no: number; text: string; added: boolean }> = [];
+    let no = 0;
+    for (const raw of patch.split('\n')) {
+      const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+      if (header) no = Number(header[1]);
+      else if (!raw.startsWith('-') && !raw.startsWith('\\')) {
+        lines.push({ no, text: raw.slice(1).replace(/\r$/, ''), added: raw.startsWith('+') });
+        no += 1;
+      }
+    }
+
+    // `const rows = await …` and `const rows = db …` are the same statement.
+    const statementHead = (text: string) => text.trim().split(/[=({]/)[0]!.trim();
+    const indentOf = (text: string) => /^\s*/.exec(text)![0];
+    let best: { startLine: number; endLine: number; code: string } | null = null;
+    let bestDistance = Infinity;
+
+    for (let start = 0; start + wanted.length <= lines.length; start += 1) {
+      const run = lines.slice(start, start + wanted.length);
+      const startLine = run[0]!.no;
+      const endLine = run[run.length - 1]!.no;
+      if (endLine - startLine !== run.length - 1 || !run.some((line) => line.added)) continue;
+
+      // Models often drop the common indentation; restore it, but only when
+      // the same amount is missing from every line.
+      const actualIndent = indentOf(run[0]!.text);
+      const quotedIndent = indentOf(wanted[0]!);
+      if (!actualIndent.endsWith(quotedIndent)) continue;
+      const missing = actualIndent.slice(0, actualIndent.length - quotedIndent.length);
+      const matches = run.every(
+        (line, index) => line.text.trimEnd() === (wanted[index]!.trim() ? missing + wanted[index]!.trimEnd() : '')
+      );
+      if (!matches) continue;
+
+      const distance = lineNumber < startLine ? startLine - lineNumber : Math.max(0, lineNumber - endLine);
+      if (distance < bestDistance) {
+        const code = replacement.map((line) => (line.trim() ? missing + line : '')).join('\n');
+        // A fix that changes nothing is not worth a button.
+        if (code === run.map((line) => line.text.trimEnd()).join('\n')) return null;
+        // Quoting one line but rewriting two would leave the second one in the
+        // file twice. Such a fix may be shown, but never committed.
+        const neighbours = [...lines.slice(Math.max(0, start - 3), start), ...lines.slice(start + run.length, start + run.length + 3)];
+        const untouched = new Set(neighbours.map((line) => statementHead(line.text)));
+        const quoted = new Set(run.map((line) => statementHead(line.text)));
+        const repeats = replacement.map(statementHead).some((head) => head.length > 3 && untouched.has(head) && !quoted.has(head));
+        best = repeats ? null : { startLine, endLine, code };
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
+
+  /**
    * Builds the set of `path:line` positions that GitHub will accept as inline
    * review comments (added lines on the RIGHT side).
    */

@@ -1,14 +1,32 @@
-import { ReviewComment } from '@prisma/client';
 import { prisma } from '../../db/prisma.js';
 import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
 import { GitHubService } from '../github/github.service.js';
 import { DiffParser } from '../../utils/diff.parser.js';
+import { StructuredReviewOutput } from '../ai/ai.types.js';
+import {
+  WALKTHROUGH_MARKER,
+  failedStatus,
+  formatInlineComment,
+  formatReviewBody,
+  formatWalkthrough,
+  reviewingStatus,
+  withStatus,
+} from './review-markdown.js';
+
+export interface ReviewTarget {
+  repoFullName: string;
+  pullNumber: number;
+  commitSha: string;
+  installationId: number | bigint;
+}
 
 export interface InlineCommentPayload {
   path: string;
   line: number;
   side: 'RIGHT' | 'LEFT';
+  start_line?: number;
+  start_side?: 'RIGHT' | 'LEFT';
   body: string;
 }
 
@@ -24,113 +42,51 @@ export interface PublishResult {
 
 export interface PublishOptions {
   /**
-   * Publish even when another session already published a review for the same
-   * commit. Off by default: GitHub has no API to edit a submitted review body,
-   * so republishing an unchanged commit only adds duplicate noise.
+   * Post inline comments even when another session already did for the same
+   * commit. Off by default, because it only adds duplicate noise.
    */
   force?: boolean;
 }
 
 export class ReviewPublisherService {
+  /** Tests that stub GitHubService set this to exercise the live path. */
+  public static liveInTests = false;
+
   /**
-   * Format overall PR summary in clean Markdown.
+   * Shows on the pull request that a review is running. Best effort: a missing
+   * status must never stop the review itself.
    */
-  public static formatReviewSummaryMarkdown(params: {
-    summary: string;
-    riskScore: number;
-    recommendation: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
-    criticalIssues: number;
-    highIssues: number;
-    mediumIssues: number;
-    lowIssues: number;
-    totalIssues: number;
-    aiModel?: string | null;
-    commitSha?: string | null;
-  }): string {
-    const {
-      summary,
-      riskScore,
-      recommendation,
-      criticalIssues,
-      highIssues,
-      mediumIssues,
-      lowIssues,
-      totalIssues,
-      aiModel,
-      commitSha,
-    } = params;
+  public static async announceStart(target: ReviewTarget): Promise<void> {
+    await this.setStatus(target, (body) => withStatus(body, reviewingStatus(target.commitSha)));
+  }
 
-    const recommendationBadge =
-      recommendation === 'APPROVE'
-        ? '🟢 **APPROVE** - Safe to merge with minor or no suggestions'
-        : recommendation === 'REQUEST_CHANGES'
-          ? '🔴 **CHANGES REQUESTED** - Critical or high-severity issues must be resolved'
-          : '🟡 **COMMENT** - Review suggestions and improvements identified';
+  /** Replaces the running status; writes nothing when there is no comment. */
+  public static async announceFailure(target: ReviewTarget): Promise<void> {
+    await this.setStatus(target, (body) =>
+      body === null ? null : withStatus(body, failedStatus(target.commitSha))
+    );
+  }
 
-    let riskBadge = '🟢 Low Risk';
-    if (riskScore >= 70) {
-      riskBadge = '🔴 High Risk';
-    } else if (riskScore >= 35) {
-      riskBadge = '🟡 Medium Risk';
+  private static async setStatus(
+    target: ReviewTarget,
+    render: (body: string | null) => string | null
+  ): Promise<void> {
+    if (process.env.VITEST && !this.liveInTests) return;
+    if (!GitHubService.isConfigured()) return;
+    const [owner, repo] = target.repoFullName.split('/');
+    if (!owner || !repo) return;
+    try {
+      await GitHubService.upsertMarkedComment(
+        owner, repo, target.pullNumber, target.installationId, WALKTHROUGH_MARKER, render
+      );
+    } catch (error) {
+      logger.warn({ error, repo: target.repoFullName, pr: target.pullNumber }, 'Could not update the review status on GitHub');
     }
-
-    return `## 🤖 AI Pull Request Review
-
-${recommendationBadge}
-
-| Metric | Assessment |
-| :--- | :--- |
-| **Risk Score** | **${riskScore}/100** (${riskBadge}) |
-| **Total Issues Found** | **${totalIssues}** |
-| **Critical Issues** | 🚨 **${criticalIssues}** |
-| **High Severity** | ⚠️ **${highIssues}** |
-| **Medium Severity** | ⚡ **${mediumIssues}** |
-| **Low / Suggestions** | ℹ️ **${lowIssues}** |
-
----
-
-### 📝 Executive Summary
-${summary}
-
----
-*Reviewed by AI PR Reviewer (${aiModel || env.OPENAI_MODEL})${commitSha ? ` · commit \`${commitSha.slice(0, 7)}\`` : ''}. Developer can request re-review at any time.*`;
   }
 
   /**
-   * Format an inline comment with severity badge and code suggestion.
-   */
-  public static formatInlineCommentMarkdown(comment: {
-    title: string;
-    severity: string;
-    category: string;
-    message: string;
-    suggestion?: string | null;
-  }): string {
-    const severityIcon =
-      comment.severity === 'CRITICAL'
-        ? '🚨'
-        : comment.severity === 'HIGH'
-          ? '⚠️'
-          : comment.severity === 'MEDIUM'
-            ? '⚡'
-            : 'ℹ️';
-
-    let body = `### ${severityIcon} [${comment.severity}] ${comment.title} (\`${comment.category}\`)
-
-${comment.message}`;
-
-    if (comment.suggestion && comment.suggestion.trim().length > 0) {
-      // Guard against a suggestion that tries to close the code fence and
-      // inject markdown outside of it.
-      const safeSuggestion = comment.suggestion.trim().replace(/```/g, "'''");
-      body += `\n\n\`\`\`suggestion\n${safeSuggestion}\n\`\`\``;
-    }
-
-    return body;
-  }
-
-  /**
-   * Publish review comments and summary to a GitHub Pull Request.
+   * Publish a review to a GitHub Pull Request: the walkthrough comment is
+   * created or edited in place, then findings are posted as inline comments.
    *
    * Idempotent: a session that was already published is not published twice.
    * Comments whose line is not part of the diff (or that already exist on the
@@ -176,11 +132,12 @@ ${comment.message}`;
       };
     }
 
-    // GitHub cannot edit a submitted review body. A manual re-review of an
-    // unchanged commit therefore produces a byte-identical review, which is
-    // pure noise on the PR. Publish once per (PR, commit) unless forced.
+    // Re-reviewing an unchanged commit refreshes the walkthrough, but inline
+    // comments are posted once per (PR, commit, model) unless forced.
     // Simulated (offline) publications must not block a later live publish.
-    const simulated = Boolean(process.env.VITEST) || !GitHubService.isConfigured();
+    const simulated =
+      (Boolean(process.env.VITEST) && !this.liveInTests) || !GitHubService.isConfigured();
+    let duplicate: PublishResult | null = null;
 
     if (!options.force && session.commitSha) {
       const previousPublication = await prisma.reviewSession.findFirst({
@@ -208,10 +165,10 @@ ${comment.message}`;
             githubReviewId: previousPublication.githubReviewId?.toString(),
             commitSha: session.commitSha,
           },
-          'Skipping duplicate publish: this commit already has a published review'
+          'This commit already has a published review; not posting inline comments again'
         );
 
-        return {
+        duplicate = {
           published: false,
           publishedCommentsCount: 0,
           githubReviewId: previousPublication.githubReviewId
@@ -222,6 +179,7 @@ ${comment.message}`;
             'A review for this commit was already published on GitHub; skipped duplicate. ' +
             'Push new commits or call publish with force=true to publish again.',
         };
+        if (simulated) return duplicate;
       }
     }
 
@@ -245,19 +203,6 @@ ${comment.message}`;
     if (!owner || !repoName) {
       throw new Error(`Invalid repository full name: ${repo.fullName}`);
     }
-
-    const summaryMarkdown = this.formatReviewSummaryMarkdown({
-      summary: session.summary || 'Review completed.',
-      riskScore: session.riskScore || 0,
-      recommendation: session.recommendation,
-      criticalIssues: session.criticalIssues,
-      highIssues: session.highIssues,
-      mediumIssues: session.mediumIssues,
-      lowIssues: session.lowIssues,
-      totalIssues: session.totalIssues,
-      aiModel: session.aiModel,
-      commitSha: session.commitSha,
-    });
 
     if (simulated) {
       const commentIds = session.comments.map((comment) => comment.id);
@@ -289,6 +234,7 @@ ${comment.message}`;
     // Validate inline positions against the actual diff (live mode only).
     let validRightLines: Set<string> | null = null;
     let filesInDiff: Set<string> | null = null;
+    const patches = new Map<string, string | undefined>();
 
     try {
       const files = await GitHubService.getPullRequestFiles(
@@ -299,6 +245,7 @@ ${comment.message}`;
       );
       validRightLines = DiffParser.buildValidRightLines(files);
       filesInDiff = new Set(files.map((file) => file.filename));
+      for (const file of files) patches.set(file.filename, file.patch);
     } catch (error) {
       logger.warn(
         { error, reviewSessionId },
@@ -307,7 +254,7 @@ ${comment.message}`;
     }
 
     let existingComments: Array<{ path: string; line?: number | null; body: string }> = [];
-    try {
+    if (!duplicate) try {
       existingComments = await GitHubService.listReviewComments(
         owner,
         repoName,
@@ -321,26 +268,49 @@ ${comment.message}`;
     const inlineComments: InlineCommentPayload[] = [];
     const publishedCommentIds: string[] = [];
     const skippedReasons: string[] = [];
+    const unplaced: typeof session.comments = [];
+    const answer = (session.rawAiResponse ?? {}) as Partial<StructuredReviewOutput>;
 
     for (const comment of session.comments) {
       if (filesInDiff && !filesInDiff.has(comment.filePath)) {
         skippedReasons.push(`${comment.filePath}: file is not part of the diff`);
+        unplaced.push(comment);
         continue;
       }
 
+      const side = comment.side === 'LEFT' ? 'LEFT' : 'RIGHT';
+      const quoted = answer.issues?.find(
+        (issue) =>
+          issue.filePath === comment.filePath &&
+          issue.lineNumber === comment.lineNumber &&
+          issue.title === comment.title
+      );
+      // Checked against the diff as it is now, not as it was when reviewed.
+      const fix =
+        side === 'RIGHT'
+          ? DiffParser.locateReplacement(
+              patches.get(comment.filePath),
+              comment.lineNumber,
+              quoted?.originalCode,
+              comment.suggestion
+            )
+          : null;
+
       if (
+        !fix &&
         validRightLines &&
-        comment.side === 'RIGHT' &&
+        side === 'RIGHT' &&
         !validRightLines.has(`${comment.filePath}:${comment.lineNumber}`)
       ) {
         skippedReasons.push(`${comment.filePath}:${comment.lineNumber}: not an added line`);
+        unplaced.push(comment);
         continue;
       }
 
       const isDuplicate = existingComments.some(
         (existing) =>
           existing.path === comment.filePath &&
-          existing.line === comment.lineNumber &&
+          existing.line === (fix?.endLine ?? comment.lineNumber) &&
           existing.body.includes(comment.title)
       );
 
@@ -351,9 +321,10 @@ ${comment.message}`;
 
       inlineComments.push({
         path: comment.filePath,
-        line: comment.lineNumber,
-        side: comment.side === 'LEFT' ? 'LEFT' : 'RIGHT',
-        body: this.formatInlineCommentMarkdown(comment),
+        line: fix?.endLine ?? comment.lineNumber,
+        side,
+        ...(fix && fix.startLine < fix.endLine ? { start_line: fix.startLine, start_side: side } : {}),
+        body: formatInlineComment(comment, fix?.code),
       });
       publishedCommentIds.push(comment.id);
     }
@@ -361,6 +332,36 @@ ${comment.message}`;
     if (skippedReasons.length > 0) {
       logger.info({ reviewSessionId, skipped: skippedReasons }, 'Skipped GitHub inline comments');
     }
+
+    const saveWalkthrough = (withDetails: typeof session.comments) =>
+      GitHubService.upsertMarkedComment(owner, repoName, pr.number, installationId, WALKTHROUGH_MARKER, () =>
+        walkthrough(withDetails)
+      );
+    const walkthrough = (withDetails: typeof session.comments) =>
+      formatWalkthrough({
+        repoFullName: repo.fullName,
+        commitSha: session.commitSha,
+        summary: session.summary || 'Review completed.',
+        riskScore: session.riskScore ?? 0,
+        recommendation: session.recommendation,
+        aiModel: session.aiModel ?? env.OPENAI_MODEL,
+        changes: answer.walkthrough ?? [],
+        findings: session.comments,
+        unplaced: withDetails,
+        executionTimeMs: session.executionTimeMs,
+      });
+
+    // The walkthrough goes first: editing it is repeatable, posting a review is
+    // not. If it cannot be saved, the review body carries it instead.
+    let walkthroughSaved = true;
+    try {
+      await saveWalkthrough(unplaced);
+    } catch (error) {
+      walkthroughSaved = false;
+      logger.warn({ error, reviewSessionId }, 'Could not save the walkthrough comment');
+    }
+
+    if (duplicate) return duplicate;
 
     let event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' = 'COMMENT';
     if (session.recommendation === 'APPROVE' && env.AUTO_APPROVE_PR) {
@@ -371,38 +372,36 @@ ${comment.message}`;
 
     let githubReviewId: number | undefined;
 
-    try {
-      const review = await GitHubService.createReview(owner, repoName, pr.number, installationId, {
-        commitId: session.commitSha,
-        event,
-        body: summaryMarkdown,
-        comments: inlineComments,
-      });
-      githubReviewId = review.id;
-    } catch (error) {
-      const status = (error as { status?: number }).status;
-
-      // 422 usually means every inline comment was rejected (stale diff while
-      // the review was running). Degrade to a single summary comment instead of
-      // losing the whole review. Any other failure (timeout, 5xx) may have
-      // reached GitHub, so a fallback comment could post the review twice.
-      if (status === 422) {
-        logger.warn(
-          { error, reviewSessionId },
-          'Inline review rejected by GitHub; falling back to a summary issue comment'
-        );
-        await GitHubService.createIssueComment(
-          owner,
-          repoName,
-          pr.number,
-          installationId,
-          this.buildFallbackBody(summaryMarkdown, session.comments)
-        );
-        githubReviewId = undefined;
-      } else {
-        logger.error({ error, reviewSessionId }, 'Failed to publish review to GitHub API');
-        throw error;
+    // A clean result is complete with the walkthrough; an empty review on top
+    // would only be noise.
+    if (inlineComments.length > 0 || event !== 'COMMENT' || !walkthroughSaved) {
+      try {
+        const review = await GitHubService.createReview(owner, repoName, pr.number, installationId, {
+          commitId: session.commitSha,
+          event,
+          body: walkthroughSaved
+            ? formatReviewBody(inlineComments.length, session.recommendation)
+            : walkthrough(unplaced),
+          comments: inlineComments,
+        });
+        githubReviewId = review.id;
+      } catch (error) {
+        // 422 usually means the diff moved on and the inline positions were
+        // rejected: put the findings into the walkthrough instead. Any other
+        // failure (timeout, 5xx) may have reached GitHub, so posting again
+        // could duplicate the review.
+        if ((error as { status?: number }).status !== 422) {
+          logger.error({ error, reviewSessionId }, 'Failed to publish review to GitHub API');
+          throw error;
+        }
+        logger.warn({ error, reviewSessionId }, 'Inline review rejected by GitHub; using the walkthrough comment');
+        await saveWalkthrough(session.comments);
+        publishedCommentIds.length = 0;
       }
+    }
+
+    if (event !== 'REQUEST_CHANGES') {
+      await this.withdrawOldChangeRequests(session.id, session.prId, owner, repoName, pr.number, installationId);
     }
 
     if (publishedCommentIds.length > 0) {
@@ -433,21 +432,38 @@ ${comment.message}`;
     };
   }
 
-  /** Summary + inline findings, used when GitHub rejects inline comments. */
-  private static buildFallbackBody(summaryMarkdown: string, comments: ReviewComment[]): string {
-    if (comments.length === 0) {
-      return summaryMarkdown;
+  /**
+   * GitHub keeps "Changes requested" until the same reviewer withdraws it, so
+   * without this a fixed pull request would stay blocked by an old review.
+   */
+  private static async withdrawOldChangeRequests(
+    sessionId: string,
+    prId: string,
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    installationId: number | bigint
+  ): Promise<void> {
+    const earlier = await prisma.reviewSession.findMany({
+      where: { prId, id: { not: sessionId }, publishedAt: { not: null } },
+      orderBy: { publishedAt: 'desc' },
+      select: { githubReviewId: true, recommendation: true },
+      take: 20,
+    });
+
+    for (const { githubReviewId, recommendation } of earlier) {
+      // Anything older was withdrawn when this one was published.
+      if (recommendation !== 'REQUEST_CHANGES') break;
+      if (!githubReviewId) continue;
+      try {
+        await GitHubService.dismissReview(
+          owner, repo, pullNumber, installationId, Number(githubReviewId),
+          'A newer review no longer requests changes.'
+        );
+      } catch (error) {
+        // Already dismissed (422), or a protected branch does not allow it.
+        logger.info({ error, repo: `${owner}/${repo}`, pr: pullNumber }, 'Could not withdraw an earlier change request');
+      }
     }
-
-    const sections = comments
-      .map(
-        (comment) =>
-          `### ${comment.severity} — ${comment.title}\n` +
-          `\`${comment.filePath}:${comment.lineNumber}\`\n\n${comment.message}` +
-          (comment.suggestion ? `\n\n\`\`\`\n${comment.suggestion}\n\`\`\`` : '')
-      )
-      .join('\n\n---\n\n');
-
-    return `${summaryMarkdown}\n\n---\n\n## 🧷 Inline Findings\n\n${sections}`;
   }
 }

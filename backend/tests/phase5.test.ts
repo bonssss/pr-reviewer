@@ -1,3 +1,4 @@
+import { formatInlineComment, formatWalkthrough } from '../src/modules/reviews/review-markdown.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/app.js';
@@ -138,40 +139,44 @@ describe('Phase 5: Review Automation & GitHub Publishing Integration Tests', () 
   });
 
   describe('Markdown Review Formatting', () => {
-    it('should format PR summary with badges, tables, and risk scores', () => {
-      const summaryMarkdown = ReviewPublisherService.formatReviewSummaryMarkdown({
+    it('should format the walkthrough with verdict, risk, changes and linked findings', () => {
+      const markdown = formatWalkthrough({
+        repoFullName: 'acme/shop',
+        commitSha: '4798147abcdef0123456789',
         summary: 'All checks passed cleanly.',
         riskScore: 10,
         recommendation: 'APPROVE',
-        criticalIssues: 0,
-        highIssues: 0,
-        mediumIssues: 0,
-        lowIssues: 1,
-        totalIssues: 1,
         aiModel: 'gpt-4o-mini',
+        changes: [{ files: ['src/a.ts', 'src/b.ts'], change: 'Adds search | filters' }],
+        findings: [
+          {
+            filePath: 'src/a.ts', lineNumber: 7, severity: 'LOW', category: 'CODE_STYLE',
+            title: 'Unclear name', message: 'Rename it.', suggestion: null,
+          },
+        ],
       });
 
-      expect(summaryMarkdown).toContain('## 🤖 AI Pull Request Review');
-      expect(summaryMarkdown).toContain('🟢 **APPROVE**');
-      expect(summaryMarkdown).toContain('**10/100** (🟢 Low Risk)');
-      expect(summaryMarkdown).toContain('All checks passed cleanly.');
-      expect(summaryMarkdown).toContain('| **Critical Issues** | 🚨 **0** |');
+      expect(markdown).toContain('**Ready to approve.**');
+      expect(markdown).toContain('**Risk 10/100**');
+      expect(markdown).toContain('All checks passed cleanly.');
+      expect(markdown).toContain('| `src/a.ts`<br>`src/b.ts` | Adds search \\| filters |');
+      expect(markdown).toContain('| 🔵 Low | Unclear name | [`a.ts:7`](https://github.com/acme/shop/blob/4798147abcdef0123456789/src/a.ts#L7) |');
+      expect(markdown).toContain('commit `4798147`');
     });
 
-    it('should format inline comment with severity icon, category, and code suggestion', () => {
-      const commentMarkdown = ReviewPublisherService.formatInlineCommentMarkdown({
+    it('should offer a commit button only for a verified replacement', () => {
+      const finding = {
         title: 'SQL Injection Vulnerability',
-        severity: 'CRITICAL',
-        category: 'SECURITY',
+        severity: 'CRITICAL' as const,
+        category: 'SECURITY' as const,
         message: 'Direct string concatenation in SQL query.',
         suggestion: 'SELECT * FROM users WHERE id = $1',
-      });
-
-      expect(commentMarkdown).toContain('### 🚨 [CRITICAL] SQL Injection Vulnerability (`SECURITY`)');
-      expect(commentMarkdown).toContain('Direct string concatenation in SQL query.');
-      expect(commentMarkdown).toContain('```suggestion');
-      expect(commentMarkdown).toContain('SELECT * FROM users WHERE id = $1');
-      expect(commentMarkdown).toContain('```');
+      };
+      const example = formatInlineComment(finding);
+      expect(example).toContain('🔴 **Critical** · Security');
+      expect(example).toContain('SELECT * FROM users WHERE id = $1');
+      expect(example).not.toContain('```suggestion');
+      expect(formatInlineComment(finding, 'fixed()')).toContain('```suggestion\nfixed()\n```');
     });
   });
 

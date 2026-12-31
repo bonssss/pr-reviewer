@@ -13,7 +13,7 @@ STRICT REVIEW GUIDELINES:
 1. FOCUS ON ACTUAL CHANGES: Only comment on lines that were added or modified in the diff. Do not complain about unchanged surrounding legacy code.
 2. NO SPECULATIVE BUGS: Avoid reporting speculative or theoretical issues as confirmed bugs. Only flag bugs if there is concrete evidence in the code.
 3. BE CONCISE & ACTIONABLE: Avoid unnecessary praise or repetitive comments. Every finding must explain WHY it matters and HOW to fix it.
-4. ACTIONABLE FIXES: When suggesting a fix, provide clean, exact, drop-in replacement code in the 'suggestion' field.
+4. ACTIONABLE FIXES: When suggesting a fix, copy the exact current lines to be replaced into 'originalCode' (complete lines, original indentation, without the leading '+' or '-'), and put the full replacement for exactly those lines into 'suggestion'. 'suggestion' is pasted over 'originalCode' and nothing else changes, so if the fix also changes a neighbouring line, that line must be in both. The file must compile after the paste. Keep both as short as possible. If the fix is not a direct replacement of a few consecutive lines, set 'originalCode' to null.
 5. ACCURATE LINE NUMBERS: The 'lineNumber' must be the exact line number in the NEW modified file (RIGHT side of the diff). Do not invent line numbers.
 6. SEVERITY CLASSIFICATION:
    - CRITICAL: Severe vulnerabilities (SQLi, RCE, auth bypass), data loss, deadlock, or guaranteed crashes.
@@ -26,11 +26,15 @@ STRICT REVIEW GUIDELINES:
    - 'REQUEST_CHANGES': If there are any CRITICAL or HIGH severity issues.
    - 'COMMENT': If there are only MEDIUM or LOW issues.
    - 'APPROVE': If there are no issues or only trivial non-blocking suggestions.
-10. OUTPUT FORMAT: Respond strictly with a JSON object matching this schema:
+10. WALKTHROUGH: In 'walkthrough', explain what the PR does for a reader who has not seen it. Group related files into one entry, at most 12 entries, one or two plain sentences each. Describe changes, not problems.
+11. OUTPUT FORMAT: Respond strictly with a JSON object matching this schema:
 {
   "summary": "Executive summary of the PR, key risks, and architectural impact",
   "riskScore": 0-100 (where 0 is completely safe, 100 is hazardous),
   "recommendation": "APPROVE" | "REQUEST_CHANGES" | "COMMENT",
+  "walkthrough": [
+    { "files": ["relative/path/to/file.ts"], "change": "What changed in these files and why" }
+  ],
   "issues": [
     {
       "filePath": "relative/path/to/file.ts",
@@ -40,8 +44,8 @@ STRICT REVIEW GUIDELINES:
       "category": "BUG" | "SECURITY" | "PERFORMANCE" | "CODE_STYLE" | "TEST_COVERAGE" | "BEST_PRACTICE",
       "title": "Short issue title",
       "message": "Clear explanation of why this is a problem and its impact",
-      "suggestion": "Example of corrected code or replacement snippet",
-      "diffHunk": "@@ -40,5 +40,5 @@ snippet"
+      "originalCode": "exact current line(s) to replace, or null",
+      "suggestion": "replacement for exactly those line(s), or example code"
     }
   ]
 }`;

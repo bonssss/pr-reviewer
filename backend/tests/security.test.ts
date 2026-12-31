@@ -1,3 +1,4 @@
+import { formatInlineComment } from '../src/modules/reviews/review-markdown.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import express from 'express';
@@ -762,16 +763,21 @@ describe('Security & Hardening', () => {
 
   describe('GitHub publishing markdown hardening', () => {
     it('cannot break out of a suggestion code fence', () => {
-      const markdown = ReviewPublisherService.formatInlineCommentMarkdown({
-        title: 'Command injection',
-        severity: 'CRITICAL',
-        category: 'SECURITY',
-        message: 'User input reaches exec().',
-        suggestion: 'safe()\n```\n@everyone [click](https://evil.example)\n```',
-      });
+      const suggestion = 'safe()\n```\n@everyone [click](https://evil.example)\n```';
+      const markdown = formatInlineComment(
+        {
+          title: 'Command injection', severity: 'CRITICAL', category: 'SECURITY',
+          message: 'Ping @everyone, see [docs](https://evil.example) <img src=x> `@scope/pkg`.',
+          suggestion,
+        },
+        suggestion
+      );
 
-      expect(markdown).toContain("'''");
-      expect(markdown.match(/```/g)?.length).toBe(2);
+      // The fence is longer than any backtick run in the code it holds.
+      expect(markdown).toContain('````suggestion\n' + suggestion + '\n````');
+      const message = markdown.split('````')[0];
+      expect(message).not.toMatch(/@everyone|\]\(|<img/);
+      expect(message).toContain('`@scope/pkg`');
     });
 
     it('returns a non-published result for a session that is not COMPLETED', async () => {
@@ -869,24 +875,6 @@ describe('Security & Hardening', () => {
           where: { id: { in: [first.id, second.id, upgraded.id] } },
         });
       }
-    });
-
-    it('stamps the reviewed commit into the summary footer', () => {
-      const markdown = ReviewPublisherService.formatReviewSummaryMarkdown({
-        summary: 'Looks good.',
-        riskScore: 5,
-        recommendation: 'APPROVE',
-        criticalIssues: 0,
-        highIssues: 0,
-        mediumIssues: 0,
-        lowIssues: 0,
-        totalIssues: 0,
-        aiModel: 'heuristic-engine',
-        commitSha: '4798147abcdef0123456789',
-      });
-
-      expect(markdown).toContain('heuristic-engine');
-      expect(markdown).toContain('commit `4798147`');
     });
   });
 
