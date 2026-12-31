@@ -10,7 +10,7 @@ small static dashboard.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-blue.svg)
 ![Prisma](https://img.shields.io/badge/Prisma-5.22-darkblue.svg)
 ![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-purple.svg)
-![Tests](https://img.shields.io/badge/Tests-118%20Passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/Tests-148%20Passed-brightgreen.svg)
 
 ---
 
@@ -38,15 +38,17 @@ small static dashboard.
   re-reviewing an unchanged commit does not spam the PR with identical
   reviews (switching providers still publishes one review from the new model).
 - **Tenant isolation** — a user can only see repositories they own or that
-  belong to an installation they connected. Other tenants' resources return
+  GitHub lets them open in an installation they connected. Other tenants' resources return
   `404`, never `403`.
 - **Security hardening** — HS256-pinned JWTs with fixed issuer/audience, OAuth
   `state` CSRF protection, AES-256-GCM encryption of GitHub tokens at rest,
   allow-listed CORS, strict CSP, rate limiting, trusted-origin checks for
   cookie-authenticated state changes, and production env validation.
-- **Dashboard** — dependency-free vanilla JS, locally built Tailwind CSS (no
-  CDN, no inline scripts), sanitised rendering, an auth gate, and delegated
-  `data-action` handlers.
+- **Dashboard** — dependency-free vanilla JS modules with no CDN and no inline
+  scripts. A risk timeline of reviewed pull requests, searchable lists, and a
+  linkable report page (`#review/<session id>`) that shows each finding on its
+  diff. Light and dark themes, phone layout, live refresh while a review runs,
+  sanitised rendering, and an auth gate.
 
 ---
 
@@ -74,10 +76,11 @@ pr-reviewer/
 │   └── tests/                   # Vitest unit / integration / security / e2e
 ├── frontend/                    # Static dashboard (Vite + local Tailwind)
 │   ├── index.html
-│   ├── app.js
+│   ├── app.js                   # controller: routing, loading, actions
+│   ├── js/                      # format (pure helpers), views, api, icons
 │   ├── sanitize.js
-│   ├── styles.css
-│   ├── src/input.css            # Tailwind source
+│   ├── styles.css               # design tokens and components
+│   ├── src/input.css            # Tailwind source (reset + utilities)
 │   ├── tailwind.config.js
 │   └── nginx.conf
 ├── docker/backend-entrypoint.sh # prisma migrate deploy, then start API
@@ -154,7 +157,8 @@ validated against a strict schema.
    `${BACKEND_URL}/api/auth/github/callback`.
 3. Set the webhook URL to `${BACKEND_URL}/api/webhooks/github` and choose a
    webhook secret.
-4. Grant read access to contents, pull requests and metadata.
+4. Grant **read** access to contents and metadata, and **read & write** access to
+   pull requests (needed to post reviews). Subscribe to **Pull request** events.
 5. Put the values in `backend/.env`, install the app on a repository, and sign
    in through the dashboard.
 
@@ -173,6 +177,8 @@ All data endpoints require a session (httpOnly `token` cookie or
 | `GET` | `/api/auth/me` | Current user |
 | `POST` | `/api/auth/logout` | Clear session (trusted origin required) |
 | `GET` | `/api/repositories` | List accessible repositories |
+| `GET` | `/api/repositories/install-url` | Install page of the GitHub App |
+| `POST` | `/api/repositories/refresh` | Re-read access and sync pull requests (starts no reviews) |
 | `POST` | `/api/repositories/sync/:installationId` | Sync installation repos |
 | `GET` | `/api/repositories/:id` | Repository details + metrics |
 | `PATCH` | `/api/repositories/:id` | Update prompt / auto-review |
@@ -251,6 +257,9 @@ docker compose up --build
   `/api/*` and `/health` to it and publishes `${HTTP_PORT:-80}`.
 - The backend applies migrations on startup and runs as the unprivileged
   `node` user.
+- `docker compose --profile https up -d` adds Caddy, which obtains and renews the
+  certificate for `DOMAIN`. Set the HTTPS block in `.env` first, and update the
+  callback and webhook URLs of the GitHub App.
 - Both images are built from the repository root (workspace lockfile) and are
   built in CI on every push/PR.
 
@@ -263,8 +272,12 @@ docker compose up --build
 | `GITHUB_CLIENT_ID` | yes | OAuth client id |
 | `GITHUB_CLIENT_SECRET` | yes | OAuth client secret |
 | `GITHUB_WEBHOOK_SECRET` | yes | ≥16 chars |
-| `OPENAI_API_KEY` | yes | OpenAI key |
-| `GITHUB_PRIVATE_KEY` / `GITHUB_PRIVATE_KEY_PATH` | one of | GitHub App key |
+| `OPENAI_API_KEY` | yes | key for the configured AI provider |
+| `OPENAI_BASE_URL` | no | OpenAI-compatible endpoint (Gemini, Groq, Ollama); empty = OpenAI |
+| `OPENAI_MODEL` | no | model id (default `gpt-4o-mini`) |
+| `GITHUB_PRIVATE_KEY_FILE` / `GITHUB_PRIVATE_KEY` | one of | host path to the `.pem`, or its contents |
+| `DOMAIN` | for HTTPS | domain served by the `https` profile |
+| `TRUST_PROXY` | no | proxies in front of the API (default `1`; `2` with the `https` profile) |
 | `BACKEND_URL`, `FRONTEND_URL` | recommended | public URLs |
 | `HTTP_PORT` | no | host port for the dashboard (default `80`) |
 

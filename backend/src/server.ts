@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { connectDatabase, disconnectDatabase } from './db/prisma.js';
+import { GitHubService } from './modules/github/github.service.js';
 import { ReviewWorker } from './workers/review.worker.js';
 
 const worker = ReviewWorker.getInstance();
@@ -39,6 +40,14 @@ async function bootstrap(): Promise<void> {
     await worker.recoverStaleSessions().catch((error) => {
       logger.warn({ error }, 'Could not recover stale review sessions');
     });
+
+    worker.startSweeping();
+
+    if (env.NODE_ENV === 'production') {
+      // Throws when the key is missing or not a PEM: fail at boot, not on the
+      // first pull request.
+      GitHubService.getPrivateKey();
+    }
 
     const app = createApp();
     const server = app.listen(env.PORT, () => {

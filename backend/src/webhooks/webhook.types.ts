@@ -98,6 +98,7 @@ export const githubInstallationPayloadSchema = z
           .passthrough()
       )
       .optional(),
+    repositories_removed: z.array(z.object({ id: bigIntId }).passthrough()).optional(),
   })
   .passthrough();
 

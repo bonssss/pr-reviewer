@@ -384,8 +384,9 @@ ${comment.message}`;
 
       // 422 usually means every inline comment was rejected (stale diff while
       // the review was running). Degrade to a single summary comment instead of
-      // losing the whole review.
-      if (status === 422 || inlineComments.length > 0) {
+      // losing the whole review. Any other failure (timeout, 5xx) may have
+      // reached GitHub, so a fallback comment could post the review twice.
+      if (status === 422) {
         logger.warn(
           { error, reviewSessionId },
           'Inline review rejected by GitHub; falling back to a summary issue comment'

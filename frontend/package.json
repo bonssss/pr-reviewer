@@ -8,7 +8,7 @@
     "build": "npm run build:css && vite build",
     "build:css": "tailwindcss -i ./src/input.css -o ./tailwind.css --minify",
     "preview": "vite preview",
-    "lint": "node --check app.js && node --check sanitize.js"
+    "lint": "node --check app.js && node --check sanitize.js && node --check js/api.js && node --check js/format.js && node --check js/icons.js && node --check js/views.js"
   },
   "devDependencies": {
     "tailwindcss": "^3.4.19",

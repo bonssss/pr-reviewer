@@ -47,9 +47,10 @@ COPY --from=builder /app/backend/dist ./backend/dist
 COPY docker/backend-entrypoint.sh /usr/local/bin/backend-entrypoint.sh
 RUN chmod +x /usr/local/bin/backend-entrypoint.sh
 
-# The unprivileged user must be able to read the generated Prisma client and
-# let `prisma migrate deploy` write its engine cache on first boot.
-RUN chown -R node:node /app/node_modules /app/backend
+# `prisma migrate deploy` may write its engine cache on first boot. Only those
+# folders change owner: a recursive chown of node_modules would copy all of it
+# into a second image layer.
+RUN chown -R node:node node_modules/.prisma node_modules/@prisma node_modules/prisma
 
 WORKDIR /app/backend
 

@@ -164,11 +164,59 @@ export class RepositoryService {
   }
 
   /**
+   * Syncs pull requests of every connected repository the user can open.
+   * One failing repository does not stop the others.
+   */
+  public static async syncPullRequests(userId: string): Promise<{ failed: string[] }> {
+    if (!GitHubService.isConfigured()) return { failed: [] };
+
+    const queue = await prisma.repository.findMany({
+      where: {
+        AND: [
+          await buildRepositoryAccessWhere(userId),
+          { webhookActive: true, installation: { isSuspended: false } },
+        ],
+      },
+      select: {
+        id: true,
+        owner: true,
+        name: true,
+        fullName: true,
+        installation: { select: { installationId: true } },
+      },
+    });
+    const failed: string[] = [];
+
+    const work = async () => {
+      for (let repo = queue.shift(); repo; repo = queue.shift()) {
+        try {
+          await GitHubService.syncPullRequests(repo, repo.installation!.installationId);
+        } catch (error) {
+          logger.warn({ error, repo: repo.fullName }, 'Pull request sync failed');
+          failed.push(repo.fullName);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 5 }, work));
+
+    return { failed };
+  }
+
+  /**
    * Manually sync repositories for an installation. The route middleware has
    * already verified the caller is linked to this installation.
    */
-  public static async syncRepositoriesFromInstallation(installationId: string | number | bigint) {
-    return GitHubService.syncInstallationRepositories(BigInt(installationId));
+  public static async syncRepositoriesFromInstallation(
+    userId: string,
+    installationId: string | number | bigint
+  ) {
+    const { installation } = await GitHubService.syncInstallationRepositories(BigInt(installationId));
+
+    // The installation may hold repositories this user cannot open on GitHub.
+    const repositories = await prisma.repository.findMany({
+      where: { AND: [{ installationId: installation.id }, await buildRepositoryAccessWhere(userId)] },
+    });
+    return { installation, repositories };
   }
 }
 

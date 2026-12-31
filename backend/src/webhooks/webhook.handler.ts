@@ -185,7 +185,28 @@ export class WebhookHandler {
         });
         await prisma.repository.updateMany({
           where: { installation: { installationId } },
-          data: { webhookActive: false, autoReviewEnabled: false },
+          // `webhookActive` stops reviews. The owner's own auto-review choice is
+          // kept, so reinstalling the app restores it.
+          data: { webhookActive: false },
+        });
+        break;
+      }
+
+      // installation_repositories: the selection changed on GitHub.
+      case 'added': {
+        GitHubService.syncInstallationRepositories(installationId).catch((error) => {
+          logger.error({ error, installationId: installationId.toString() }, 'Repository sync after selection change failed');
+        });
+        break;
+      }
+
+      case 'removed': {
+        await prisma.repository.updateMany({
+          where: {
+            installation: { installationId },
+            githubRepoId: { in: (payload.repositories_removed ?? []).map((repo) => repo.id) },
+          },
+          data: { webhookActive: false, installationId: null },
         });
         break;
       }

@@ -199,6 +199,55 @@ export class DiffParser {
   }
 
   /**
+   * Cuts the real diff lines around a finding, with a correct hunk header.
+   * Returns null when the line is not in the diff.
+   */
+  public static extractContext(
+    patch: string | undefined,
+    lineNumber: number,
+    side: 'LEFT' | 'RIGHT' = 'RIGHT',
+    radius = 4
+  ): string | null {
+    if (!patch) return null;
+
+    let oldNo = 0;
+    let newNo = 0;
+    let hunk: Array<{ text: string; oldNo: number; newNo: number }> = [];
+    let hit = -1;
+
+    for (const text of patch.split('\n')) {
+      const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+      if (header) {
+        if (hit >= 0) break;
+        hunk = [];
+        oldNo = Number(header[1]);
+        newNo = Number(header[2]);
+        continue;
+      }
+      if (text.startsWith('\\')) continue; // "\ No newline at end of file"
+
+      const added = text.startsWith('+');
+      const removed = text.startsWith('-');
+      if (hit < 0 && (side === 'LEFT' ? removed && oldNo === lineNumber : !removed && newNo === lineNumber)) {
+        hit = hunk.length;
+      }
+      hunk.push({ text, oldNo, newNo });
+      if (!added) oldNo += 1;
+      if (!removed) newNo += 1;
+    }
+
+    if (hit < 0) return null;
+
+    const lines = hunk.slice(Math.max(0, hit - radius), hit + radius + 1);
+    const count = (skip: string) => lines.filter((line) => !line.text.startsWith(skip)).length;
+    const first = lines[0]!;
+    return [
+      `@@ -${first.oldNo},${count('+')} +${first.newNo},${count('-')} @@`,
+      ...lines.map((line) => line.text),
+    ].join('\n');
+  }
+
+  /**
    * Builds the set of `path:line` positions that GitHub will accept as inline
    * review comments (added lines on the RIGHT side).
    */

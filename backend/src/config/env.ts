@@ -7,8 +7,7 @@ const DEV_JWT_SECRET = 'development_jwt_secret_key_1234567890';
 
 const booleanFromString = z
   .string()
-  .transform((val) => val.trim().toLowerCase() === 'true')
-  .default('false');
+  .transform((val) => val.trim().toLowerCase() === 'true');
 
 export const envSchema = z
   .object({
@@ -54,8 +53,8 @@ export const envSchema = z
     MAX_TOKENS_PER_REVIEW: z.coerce.number().int().positive().default(4096),
 
     // Review Engine Flags
-    ENABLE_AUTO_REVIEW: booleanFromString.default('true'),
-    AUTO_APPROVE_PR: booleanFromString.default('false'),
+    ENABLE_AUTO_REVIEW: booleanFromString.prefault('true'),
+    AUTO_APPROVE_PR: booleanFromString.prefault('false'),
     MAX_DIFF_FILES: z.coerce.number().int().positive().default(50),
     MAX_DIFF_CHARACTERS: z.coerce.number().int().positive().default(100000),
 

@@ -2,9 +2,10 @@ import OpenAI from 'openai';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { prisma } from '../../db/prisma.js';
-import { ParsedDiffSummary } from '../../utils/diff.parser.js';
+import { DiffParser, ParsedDiffSummary } from '../../utils/diff.parser.js';
 import { AIPromptBuilder } from './ai.prompt.js';
 import {
+  ReviewIssueSchema,
   StructuredReviewOutputSchema,
   StructuredReviewOutput,
   ReviewIssue,
@@ -132,23 +133,20 @@ export class AIService {
         const choice = response.choices[0];
         const content = choice?.message?.content;
 
+        if (choice?.finish_reason === 'length') {
+          throw new Error(
+            'The AI answer was cut off. Raise MAX_TOKENS_PER_REVIEW or split the pull request.'
+          );
+        }
         if (!content) {
-          throw new Error('OpenAI returned empty completion content');
+          throw new Error('The AI provider returned an empty answer');
         }
 
         promptTokens = response.usage?.prompt_tokens || 0;
         completionTokens = response.usage?.completion_tokens || 0;
         totalTokens = response.usage?.total_tokens || 0;
 
-        const parsedJson = JSON.parse(content);
-        const validated = StructuredReviewOutputSchema.safeParse(parsedJson);
-
-        if (!validated.success) {
-          logger.error({ errors: validated.error.format() }, 'OpenAI response failed schema validation');
-          throw new Error('AI output failed schema validation');
-        }
-
-        rawOutput = validated.data;
+        rawOutput = this.parseModelOutput(content);
       } catch (error) {
         logger.error({ error }, 'Failed to call OpenAI Chat Completion API');
         throw error;
@@ -161,6 +159,8 @@ export class AIService {
       // Ensure file actually exists in the PR diff
       return reviewablePaths.has(issue.filePath);
     });
+
+    const patches = new Map(diffSummary.files.map((file) => [file.filePath, file.patch]));
 
     const criticalIssues = validIssues.filter((i) => i.severity === 'CRITICAL').length;
     const highIssues = validIssues.filter((i) => i.severity === 'HIGH').length;
@@ -220,7 +220,12 @@ export class AIService {
             title: issue.title,
             message: issue.message,
             suggestion: issue.suggestion,
-            diffHunk: issue.diffHunk,
+            // Always the real diff: models misquote code and line numbers.
+            diffHunk: DiffParser.extractContext(
+              patches.get(issue.filePath),
+              issue.lineNumber,
+              issue.side
+            ),
           })),
         });
       }
@@ -256,6 +261,41 @@ export class AIService {
       executionTimeMs,
       issues: validIssues,
     };
+  }
+
+  /**
+   * Validates a model answer. Some providers wrap JSON in a code fence, and one
+   * malformed finding must not discard an otherwise good review.
+   */
+  public static parseModelOutput(content: string): StructuredReviewOutput {
+    const json = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      throw new Error('The AI provider did not return valid JSON');
+    }
+
+    const issues = (parsed as { issues?: unknown } | null)?.issues;
+    if (Array.isArray(issues)) {
+      const valid = issues.filter((issue) => ReviewIssueSchema.safeParse(issue).success);
+      if (valid.length < issues.length) {
+        logger.warn({ dropped: issues.length - valid.length }, 'Dropped malformed AI findings');
+      }
+      if (issues.length > 0 && valid.length === 0) {
+        // Never turn "every finding was unreadable" into a clean review.
+        throw new Error('AI output failed schema validation');
+      }
+      parsed = { ...(parsed as object), issues: valid };
+    }
+
+    const validated = StructuredReviewOutputSchema.safeParse(parsed);
+    if (!validated.success) {
+      logger.error({ issues: validated.error.issues }, 'AI response failed schema validation');
+      throw new Error('AI output failed schema validation');
+    }
+    return validated.data;
   }
 
   /**

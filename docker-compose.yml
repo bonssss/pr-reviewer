@@ -33,7 +33,9 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      TRUST_PROXY: 1
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Proxies in front of the API: Nginx, plus Caddy with the https profile.
+      TRUST_PROXY: ${TRUST_PROXY:-1}
       DATABASE_URL: "postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-pr_reviewer}?schema=public"
       BACKEND_URL: ${BACKEND_URL:-http://localhost}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
@@ -45,11 +47,20 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?GITHUB_CLIENT_SECRET is required}
       GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?GITHUB_WEBHOOK_SECRET is required}
       GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
-      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_PATH:-}
+      GITHUB_PRIVATE_KEY_PATH: ${GITHUB_PRIVATE_KEY_FILE:+/run/secrets/github-app.pem}
       OPENAI_API_KEY: ${OPENAI_API_KEY:?OPENAI_API_KEY is required}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
       ENABLE_AUTO_REVIEW: ${ENABLE_AUTO_REVIEW:-true}
+      AUTO_APPROVE_PR: ${AUTO_APPROVE_PR:-false}
+      MAX_TOKENS_PER_REVIEW: ${MAX_TOKENS_PER_REVIEW:-4096}
+      MAX_DIFF_FILES: ${MAX_DIFF_FILES:-50}
+      MAX_DIFF_CHARACTERS: ${MAX_DIFF_CHARACTERS:-100000}
       RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+    volumes:
+      - ${GITHUB_PRIVATE_KEY_FILE:-/dev/null}:/run/secrets/github-app.pem:ro
+    # Lets a running review finish (WORKER_SHUTDOWN_TIMEOUT_MS is 25 s).
+    stop_grace_period: 40s
     networks:
       - pr-network
 
@@ -67,9 +78,28 @@ services:
     networks:
       - pr-network
 
+  # Optional HTTPS with automatic certificates:
+  #   docker compose --profile https up -d
+  caddy:
+    image: caddy:2-alpine
+    container_name: pr-reviewer-https
+    profiles: [https]
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    command: caddy reverse-proxy --from ${DOMAIN:-localhost} --to frontend:80
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+    networks:
+      - pr-network
+
 networks:
   pr-network:
     driver: bridge
 
 volumes:
+  caddy_data:
   postgres_data:
