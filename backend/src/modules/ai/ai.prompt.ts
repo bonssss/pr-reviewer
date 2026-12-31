@@ -57,6 +57,28 @@ STRICT REVIEW GUIDELINES:
     return basePrompt;
   }
 
+  /** Splits the reviewable files into those that fit the prompt and those that do not. */
+  public static selectFiles(
+    files: ParsedFileDiff[],
+    maxDiffCharacters: number
+  ): { blocks: string[]; omitted: ParsedFileDiff[] } {
+    const blocks: string[] = [];
+    const omitted: ParsedFileDiff[] = [];
+    let length = 0;
+
+    for (const file of files) {
+      if (file.isIgnored || !file.patch) continue;
+      const block = `\n--- FILE: ${file.filePath} (${file.status}) +${file.additions} -${file.deletions} ---\n${file.patch}\n`;
+      if (length + block.length > maxDiffCharacters) {
+        omitted.push(file);
+        continue;
+      }
+      blocks.push(block);
+      length += block.length;
+    }
+    return { blocks, omitted };
+  }
+
   /**
    * Build User Prompt containing PR metadata and reviewable file diffs
    */
@@ -71,25 +93,9 @@ STRICT REVIEW GUIDELINES:
   }): string {
     const { prTitle, prNumber, author, baseBranch, headBranch, files, maxDiffCharacters = 80000 } = params;
 
-    let diffText = '';
-    let currentLength = 0;
-    let truncatedCount = 0;
-
-    for (const file of files) {
-      if (file.isIgnored || !file.patch) {
-        continue;
-      }
-
-      const fileBlock = `\n--- FILE: ${file.filePath} (${file.status}) +${file.additions} -${file.deletions} ---\n${file.patch}\n`;
-
-      if (currentLength + fileBlock.length > maxDiffCharacters) {
-        truncatedCount++;
-        continue;
-      }
-
-      diffText += fileBlock;
-      currentLength += fileBlock.length;
-    }
+    const { blocks, omitted } = this.selectFiles(files, maxDiffCharacters);
+    const diffText = blocks.join('');
+    const truncatedCount = omitted.length;
 
     let prompt = `Review the following GitHub Pull Request:
 

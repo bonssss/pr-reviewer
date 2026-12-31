@@ -12,7 +12,7 @@ small static dashboard.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-blue.svg)
 ![Prisma](https://img.shields.io/badge/Prisma-5.22-darkblue.svg)
 ![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-purple.svg)
-![Tests](https://img.shields.io/badge/Tests-156%20Passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/Tests-178%20Passed-brightgreen.svg)
 
 ---
 
@@ -37,6 +37,12 @@ small static dashboard.
   turns into a walkthrough (verdict, risk, changes by file, findings) and is
   edited in place on every push. Findings become inline comments, with a commit
   button only when the replaced code matches the diff exactly.
+- **Honest about gaps** — changed files the reviewer could not read (too large,
+  beyond `MAX_DIFF_FILES` / `MAX_DIFF_CHARACTERS`, or possibly containing
+  credentials) are listed as "Not reviewed", and a partial review never
+  approves a pull request.
+- **Drafts wait** — a draft is reviewed once it is marked ready for review, or
+  earlier if you start a review from the dashboard.
 - **Safe publishing** — markdown is escaped, suggestion blocks cannot break out
   of their code fences, inline comments are validated against the diff, and
   422 failures fall back to a single issue comment. Publishing is idempotent

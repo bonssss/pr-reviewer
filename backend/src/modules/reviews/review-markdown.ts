@@ -11,6 +11,7 @@ const STATUS_START = '<!-- ai-pr-reviewer:status -->';
 const STATUS_END = '<!-- /ai-pr-reviewer:status -->';
 /** GitHub rejects comment bodies above 65,536 characters. */
 const MAX_BODY = 60_000;
+const MAX_UNREVIEWED_LISTED = 20;
 
 type Severity = 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
 type Finding = Pick<
@@ -34,6 +35,10 @@ export interface WalkthroughParams {
   findings: Finding[];
   /** Findings that could not be placed on a changed line, shown in full here. */
   unplaced?: Finding[];
+  /** Changed files the reviewer did not read, and why. */
+  unreviewedFiles?: Array<{ path: string; reason: string }>;
+  /** Changed files beyond the file limit, whose names are unknown. */
+  filesBeyondLimit?: number;
   executionTimeMs?: number | null;
 }
 
@@ -96,20 +101,37 @@ const riskBar = (score: number) => {
   return `\`${'█'.repeat(filled)}${'░'.repeat(10 - filled)}\``;
 };
 
-const verdict = (recommendation: WalkthroughParams['recommendation'], count: number) =>
+const verdict = (recommendation: WalkthroughParams['recommendation'], count: number, partial: boolean) =>
   recommendation === 'REQUEST_CHANGES'
     ? '> [!CAUTION]\n> **Needs changes before merging.**'
-    : recommendation === 'APPROVE'
-      ? `> [!TIP]\n> **Ready to approve.**${count ? '' : ' No problems found.'}`
-      : '> [!NOTE]\n> **Nothing blocking,** but there are suggestions worth a look.';
+    : partial
+      ? '> [!WARNING]\n> **Only partly reviewed.** Nothing blocking in the files that were read.'
+      : recommendation === 'APPROVE'
+        ? `> [!TIP]\n> **Ready to approve.**${count ? '' : ' No problems found.'}`
+        : '> [!NOTE]\n> **Nothing blocking,** but there are suggestions worth a look.';
+
+function unreviewedSection(files: Array<{ path: string; reason: string }>, beyondLimit: number): string {
+  const total = files.length + beyondLimit;
+  const rows = files
+    .slice(0, MAX_UNREVIEWED_LISTED)
+    .map(({ path, reason }) => `- ${codeSpan(path)}: ${reason}`);
+  const unlisted = files.length - rows.length;
+  if (unlisted > 0) rows.push(`- ${unlisted} more, listed in the dashboard report`);
+  if (beyondLimit > 0) {
+    rows.push(`- ${beyondLimit} more changed file${beyondLimit === 1 ? '' : 's'} beyond the limit on files per review`);
+  }
+  return `### Not reviewed (${total})\n\nPlease check ${total === 1 ? 'this file' : 'these files'} yourself.\n\n${rows.join('\n')}`;
+}
 
 export function formatWalkthrough(params: WalkthroughParams): string {
-  const { findings, unplaced = [], changes, riskScore } = params;
+  const { findings, unplaced = [], changes, riskScore, unreviewedFiles = [], filesBeyondLimit = 0 } = params;
+  const partial = unreviewedFiles.length + filesBeyondLimit > 0;
   const parts: string[] = [
     WALKTHROUGH_MARKER,
     '## Preglance review',
-    verdict(params.recommendation, findings.length),
+    verdict(params.recommendation, findings.length, partial),
     `**Risk ${riskScore}/100** ${riskBar(riskScore)} ${riskLabel(riskScore)}`,
+    ...(partial ? [unreviewedSection(unreviewedFiles, filesBeyondLimit)] : []),
     `### Walkthrough\n\n${safeText(params.summary)}`,
   ];
 

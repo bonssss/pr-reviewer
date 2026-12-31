@@ -44,6 +44,14 @@ export const StructuredReviewOutputSchema = z.object({
 });
 export type StructuredReviewOutput = z.infer<typeof StructuredReviewOutputSchema>;
 
+/** What the reviewer did not read, stored next to its answer. */
+export interface ReviewCoverage {
+  unreviewedFiles: Array<{ path: string; reason: string }>;
+  /** Further changed files that were never fetched, so their names are unknown. */
+  filesBeyondLimit: number;
+}
+export type StoredReviewOutput = StructuredReviewOutput & ReviewCoverage;
+
 export interface ReviewExecutionResult {
   reviewSessionId: string;
   summary: string;

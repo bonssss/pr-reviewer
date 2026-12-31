@@ -7,6 +7,8 @@ export interface ParsedFileDiff {
   patch: string;
   isIgnored: boolean;
   ignoreReason?: string;
+  /** Set when a person should be told that this file was not reviewed. */
+  unreviewedReason?: string;
 }
 
 export interface ParsedDiffSummary {
@@ -15,6 +17,8 @@ export interface ParsedDiffSummary {
   totalAdditions: number;
   totalDeletions: number;
   files: ParsedFileDiff[];
+  /** Changed files that were never fetched because of MAX_DIFF_FILES. */
+  filesBeyondLimit?: number;
 }
 
 export class DiffParser {
@@ -79,10 +83,8 @@ export class DiffParser {
       return { ignore: true, reason: 'Generated package lock file' };
     }
 
-    for (const pattern of this.SECRET_FILE_PATTERNS) {
-      if (pattern.test(filePath)) {
-        return { ignore: true, reason: 'Potential secret or credential file' };
-      }
+    if (this.isSecretFile(filePath)) {
+      return { ignore: true, reason: 'Potential secret or credential file' };
     }
 
     for (const ext of this.IGNORED_EXTENSIONS) {
@@ -92,6 +94,10 @@ export class DiffParser {
     }
 
     return { ignore: false };
+  }
+
+  private static isSecretFile(filePath: string): boolean {
+    return this.SECRET_FILE_PATTERNS.some((pattern) => pattern.test(filePath));
   }
 
   /** True when a patch appears to contain a credential that must not be sent to an LLM. */
@@ -141,6 +147,15 @@ export class DiffParser {
         reviewableCount++;
       }
 
+      // Lock files, images and deletions are skipped on purpose and need no notice.
+      const unreviewedReason = isDeleted
+        ? undefined
+        : hasSecret || this.isSecretFile(file.filename)
+          ? 'may contain credentials, so it was not sent to the AI'
+          : !ignoreCheck.ignore && !file.patch && file.additions + file.deletions > 0
+            ? 'GitHub provides no diff for it, usually because it is too large'
+            : undefined;
+
       return {
         filePath: file.filename,
         previousFilePath: file.previous_filename,
@@ -150,6 +165,7 @@ export class DiffParser {
         patch: file.patch || '',
         isIgnored,
         ignoreReason,
+        unreviewedReason,
       };
     });
 

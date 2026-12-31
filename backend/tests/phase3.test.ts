@@ -247,6 +247,46 @@ describe('Phase 3: GitHub Webhooks & Diff Processing Integration Tests', () => {
       expect(dbPr?.reviewSessions[0]?.commitSha).toBe('head_sha_002');
     });
 
+    it('waits with a draft pull request until it is ready for review', async () => {
+      const send = (action: string, draft: boolean) => {
+        const body = JSON.stringify({
+          action,
+          number: 43,
+          pull_request: {
+            id: 777124, number: 43, title: 'wip', state: 'open', draft,
+            html_url: 'https://github.com/acme/backend/pull/43',
+            user: { login: 'octocat', id: 1 },
+            base: { ref: 'main', sha: 'b' },
+            head: { ref: 'wip', sha: 'draft_sha' },
+          },
+          repository: {
+            id: 999888, name: 'backend', full_name: 'acme/backend',
+            owner: { login: 'acme', id: 2, type: 'Organization' },
+          },
+          installation: { id: 554433 },
+        });
+        return request(app)
+          .post('/api/webhooks/github')
+          .set('Content-Type', 'application/json')
+          .set('X-Hub-Signature-256', WebhookVerifier.computeSignature(body, testSecret))
+          .set('X-GitHub-Event', 'pull_request')
+          .send(body);
+      };
+      const sessions = () => prisma.reviewSession.count({ where: { pullRequest: { githubPrId: 777124n } } });
+
+      for (const action of ['opened', 'synchronize']) {
+        const res = await send(action, true);
+        expect(res.status).toBe(200);
+        expect(res.body.message).toContain('Draft');
+      }
+      // Still listed in the dashboard, where a review can be started by hand.
+      expect(await prisma.pullRequest.count({ where: { githubPrId: 777124n } })).toBe(1);
+      expect(await sessions()).toBe(0);
+
+      expect((await send('ready_for_review', false)).status).toBe(202);
+      expect(await sessions()).toBe(1);
+    });
+
     it('POST /api/webhooks/github should skip review when autoReviewEnabled is disabled', async () => {
       // Create repository with autoReviewEnabled = false
       const repo = await prisma.repository.upsert({

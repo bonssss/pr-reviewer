@@ -33,6 +33,7 @@ export const githubPullRequestPayloadSchema = z
         title: z.string().max(2000),
         state: z.string().max(32),
         merged: z.boolean().optional().default(false),
+        draft: z.boolean().optional().default(false),
         html_url: z.string().url().max(2000),
         diff_url: z.string().url().max(2000).nullable().optional(),
         user: z.object({ login: z.string().min(1).max(255), id: z.number().int() }).passthrough(),
