@@ -27,12 +27,24 @@ async function request(path, { method = 'GET', body } = {}) {
 
 const id = encodeURIComponent;
 
+/** `list` as kept in the address (see parseList), turned into an API query. */
+function query({ q, verdict, state, repo, sort, page = 1 }, size) {
+  const params = new URLSearchParams({ limit: size, page });
+  if (q) params.set('search', q);
+  if (verdict) params.set('verdict', verdict);
+  if (state) params.set('state', state.toUpperCase());
+  if (repo) params.set('repoId', repo);
+  if (sort) params.set('sort', sort);
+  return params;
+}
+
 export const api = {
   me: () => request('/api/auth/me').then((data) => data.user),
   logout: () => request('/api/auth/logout', { method: 'POST' }),
-  stats: () => request('/api/dashboard/stats').then((data) => data.stats),
-  pullRequests: () => request('/api/dashboard/prs?limit=200').then((data) => data.pullRequests),
-  repositories: () => request('/api/repositories?limit=200').then((data) => data.repositories),
+  overview: () => request('/api/dashboard/stats'),
+  pullRequests: (list, size) => request(`/api/dashboard/prs?${query(list, size)}`),
+  repositories: (list, size) => request(`/api/repositories?${query(list, size)}`),
+  repositoryNames: () => request('/api/repositories/names').then((data) => data.repositories),
   installUrl: () => request('/api/repositories/install-url').then((data) => data.url),
   refreshRepositories: () => request('/api/repositories/refresh', { method: 'POST' }),
   updateRepository: (repoId, body) => request(`/api/repositories/${id(repoId)}`, { method: 'PATCH', body }),

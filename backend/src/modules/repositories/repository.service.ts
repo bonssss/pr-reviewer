@@ -54,45 +54,61 @@ export class RepositoryService {
         }
       : {};
 
-    return prisma.repository.findMany({
-      where: {
-        AND: [
-          access,
-          searchFilter,
-          ...(filters?.autoReviewEnabled !== undefined
-            ? [{ autoReviewEnabled: filters.autoReviewEnabled }]
-            : []),
-        ],
-      },
-      select: {
-        ...REPOSITORY_SUMMARY_SELECT,
-        pullRequests: {
-          take: 3,
-          orderBy: { updatedAt: 'desc' },
-          select: {
-            id: true,
-            number: true,
-            title: true,
-            state: true,
-            author: true,
-            updatedAt: true,
-            reviewSessions: {
-              take: 1,
-              orderBy: { createdAt: 'desc' },
-              select: {
-                id: true,
-                status: true,
-                riskScore: true,
-                recommendation: true,
-                createdAt: true,
+    const where = {
+      AND: [
+        access,
+        searchFilter,
+        ...(filters?.autoReviewEnabled !== undefined
+          ? [{ autoReviewEnabled: filters.autoReviewEnabled }]
+          : []),
+      ],
+    };
+
+    const [total, repositories] = await Promise.all([
+      prisma.repository.count({ where }),
+      prisma.repository.findMany({
+        where,
+        select: {
+          ...REPOSITORY_SUMMARY_SELECT,
+          pullRequests: {
+            take: 3,
+            orderBy: { updatedAt: 'desc' },
+            select: {
+              id: true,
+              number: true,
+              title: true,
+              state: true,
+              author: true,
+              updatedAt: true,
+              reviewSessions: {
+                take: 1,
+                orderBy: { createdAt: 'desc' },
+                select: {
+                  id: true,
+                  status: true,
+                  riskScore: true,
+                  recommendation: true,
+                  createdAt: true,
+                },
               },
             },
           },
         },
-      },
-      orderBy: { updatedAt: 'desc' },
-      take: pagination.limit,
-      skip: pagination.offset,
+        // By name: changing a setting must not move a repository to another page.
+        orderBy: { fullName: 'asc' },
+        take: pagination.limit,
+        skip: pagination.offset,
+      }),
+    ]);
+    return { repositories, total };
+  }
+
+  /** Every accessible repository, only as much as a filter menu needs. */
+  public static async listNames(userId: string) {
+    return prisma.repository.findMany({
+      where: await buildRepositoryAccessWhere(userId),
+      select: { id: true, fullName: true },
+      orderBy: { fullName: 'asc' },
     });
   }
 

@@ -89,7 +89,8 @@ export function parsePagination(
   const rawOffset = Number.parseInt(String(query.offset ?? ''), 10);
   const offset = Number.isFinite(rawOffset) && rawOffset >= 0 ? rawOffset : (page - 1) * limit;
 
-  return { limit, offset, page };
+  // PostgreSQL rejects offsets beyond 64 bits; nothing real is ever this deep.
+  return { limit, offset: Math.min(offset, 1_000_000), page };
 }
 
 export function isPrismaError(error: unknown): error is Prisma.PrismaClientKnownRequestError {

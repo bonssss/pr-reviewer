@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
-  filterPullRequests,
   groupByFile,
   parseHunk,
   relativeTime,
   riskBand,
   verdictOf,
+  listHash,
+  pageNumbers,
+  parseList,
 } from '../../frontend/js/format.js';
-import { pullRequestRows, report, riskTimeline } from '../../frontend/js/views.js';
+import { pager, pullRequestRows, report, riskTimeline } from '../../frontend/js/views.js';
 
 const pr = (over: Record<string, unknown> = {}) => ({
   id: 'pr1',
@@ -92,17 +94,35 @@ describe('Dashboard frontend helpers', () => {
     expect(groups[0].items[0].severity).toBe('CRITICAL');
   });
 
-  it('filters and sorts pull requests', () => {
-    const prs = [
-      pr({ id: 'a', reviewSessions: [session({ riskScore: 10 })] }),
-      pr({ id: 'b', reviewSessions: [session({ riskScore: 90, recommendation: 'REQUEST_CHANGES' })] }),
-      pr({ id: 'c', author: 'sam' }),
-    ];
-    const ids = (options: object) => filterPullRequests(prs, options).map((item: { id: string }) => item.id);
-    expect(ids({ sort: 'risk' })).toEqual(['b', 'a', 'c']);
-    expect(ids({ verdict: 'none' })).toEqual(['c']);
-    expect(ids({ query: ' SAM ' })).toEqual(['c']);
-    expect(ids({ repoId: 'other' })).toEqual([]);
+  it('keeps filters and page in the address', () => {
+    const list = { q: 'a & b', verdict: 'changes', state: '', repo: '', sort: 'risk', page: 3 };
+    const hash = listHash('pull-requests', list);
+    expect(hash).toBe('#pull-requests?q=a+%26+b&verdict=changes&sort=risk&page=3');
+    expect(parseList(hash.split('?')[1])).toEqual(list);
+    expect(listHash('repositories', parseList('page=1'))).toBe('#repositories');
+    for (const page of ['0', '-2', 'x', '']) expect(parseList(`page=${page}`).page).toBe(1);
+  });
+
+  it('offers first, last and nearby pages', () => {
+    expect(pageNumbers(1, 3)).toEqual([1, 2, 3]);
+    expect(pageNumbers(1, 9)).toEqual([1, 2, null, 9]);
+    expect(pageNumbers(5, 9)).toEqual([1, null, 4, 5, 6, null, 9]);
+    expect(pageNumbers(4, 9)).toEqual([1, 2, 3, 4, 5, null, 9]);
+  });
+
+  it('renders a pager only when there is more than one page', () => {
+    expect(pager('pull-requests', parseList(), 25, 25)).toBe('');
+    const html = pager('pull-requests', parseList('q="><img>&page=2'), 60, 25);
+    expect(html).toContain('26–50 of 60');
+    expect(html).toContain('aria-current="page"');
+    expect(html).not.toContain('<img');
+  });
+
+  it('folds away older runs of a pull request', () => {
+    const runs = Array.from({ length: 9 }, (_, i) => session({ id: `run-${i}` }));
+    const page = (id: string) => report(session({ id, pullRequest: pr(), comments: [] }), runs, 'ALL');
+    expect(page('run-0')).toContain('<details><summary>3 older');
+    expect(page('run-8')).toContain('<details open>');
   });
 });
 

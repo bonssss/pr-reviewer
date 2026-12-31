@@ -19,6 +19,11 @@ repositoryRouter.get(
   asyncHandler(async (req, res) => RepositoryController.getInstallUrl(req, res))
 );
 
+repositoryRouter.get(
+  '/names',
+  asyncHandler(async (req, res) => RepositoryController.getNames(req, res))
+);
+
 repositoryRouter.post(
   '/refresh',
   refreshRateLimiter,

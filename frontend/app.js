@@ -1,6 +1,6 @@
 import { sanitizeUrl } from './sanitize.js';
 import { api } from './js/api.js';
-import { filterPullRequests, isRunning, plural } from './js/format.js';
+import { isFiltered, isRunning, listHash, parseList, plural } from './js/format.js';
 import * as motion from './js/motion.js';
 import * as views from './js/views.js';
 
@@ -8,6 +8,8 @@ const $ = (id) => document.getElementById(id);
 
 const TABS = ['overview', 'pull-requests', 'repositories'];
 const POLL_MS = 6000;
+const SEARCH_DELAY_MS = 250;
+const PAGE_SIZE = { 'pull-requests': 25, repositories: 12 };
 const EARLY_GATE_MS = 1200;
 
 const AUTH_ERROR_MESSAGES = {
@@ -18,8 +20,12 @@ const AUTH_ERROR_MESSAGES = {
 
 const state = {
   authenticated: false,
-  route: { view: 'overview', id: null },
-  prs: [],
+  route: { view: 'overview', id: null, list: parseList() },
+  /** Whether the open page shows a review in progress. */
+  running: false,
+  /** Where "Pull requests" on a report leads back to. */
+  prListHash: '#pull-requests',
+  searchTimer: null,
   repositories: [],
   session: null,
   history: [],
@@ -80,7 +86,12 @@ function bindEvents() {
     }
   });
 
-  $('pr-search').addEventListener('input', renderPullRequests);
+  for (const id of ['pr-search', 'repo-search']) {
+    $(id).addEventListener('input', () => {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(applyFilters, SEARCH_DELAY_MS);
+    });
+  }
   $('repo-form').addEventListener('submit', (event) => {
     event.preventDefault();
     void saveRepository();
@@ -119,6 +130,9 @@ const ACTIONS = {
     state.awaitingInstall = true;
   },
   copy: (target) => void copy(target),
+  'clear-filters': () => {
+    window.location.hash = state.route.view;
+  },
   jump: (target) =>
     $(target.dataset.targetId)?.scrollIntoView({
       behavior: motion.isReduced() ? 'auto' : 'smooth',
@@ -138,24 +152,78 @@ function onClick(event) {
 }
 
 function onChange(event) {
-  if (event.target.matches?.('.toolbar select')) renderPullRequests();
+  if (event.target.matches?.('.toolbar select')) applyFilters();
   if (event.target.dataset?.action === 'toggle-auto-review') void toggleAutoReview(event.target);
 }
 
 // ---------------------------------------------------------------------------
-// Routing: #overview, #pull-requests, #repositories, #review/<session id>
+// Routing: #overview, #pull-requests?page=2, #repositories, #review/<session id>
 // ---------------------------------------------------------------------------
 
 function parseHash() {
-  const [view, id] = window.location.hash.slice(1).split('/');
+  const [path, search] = window.location.hash.slice(1).split('?');
+  const [view, id] = path.split('/');
+  const list = parseList(search);
   if (view === 'review' && id) {
     try {
-      return { view, id: decodeURIComponent(id) };
+      return { view, id: decodeURIComponent(id), list };
     } catch {
-      return { view: 'overview', id: null };
+      return { view: 'overview', id: null, list };
     }
   }
-  return { view: TABS.includes(view) ? view : 'overview', id: null };
+  return { view: TABS.includes(view) ? view : 'overview', id: null, list };
+}
+
+const FILTERS = {
+  'pull-requests': { q: 'pr-search', verdict: 'pr-verdict', state: 'pr-state', repo: 'pr-repo', sort: 'pr-sort' },
+  repositories: { q: 'repo-search' },
+};
+
+/** Address to controls: when a page opens, or Back is pressed. */
+function showFilters() {
+  const { view, list } = state.route;
+  clearTimeout(state.searchTimer);
+  for (const [key, id] of Object.entries(FILTERS[view] ?? {})) $(id).value = list[key];
+}
+
+/** Controls to address. Replaces the entry, so Back does not step through typing. */
+function applyFilters() {
+  clearTimeout(state.searchTimer);
+  const { view } = state.route;
+  const list = Object.fromEntries(Object.entries(FILTERS[view] ?? {}).map(([key, id]) => [key, $(id).value.trim()]));
+  goToList(view, list);
+}
+
+function goToList(view, list) {
+  window.history.replaceState(null, '', listHash(view, list));
+  state.route = parseHash();
+  void (view === 'repositories' ? loadRepositories() : loadPullRequests());
+}
+
+/**
+ * Loads the current page of a list, or null when the user has moved on since.
+ * A page past the end (rows were removed) becomes the last one.
+ */
+async function loadPage(fetchPage) {
+  const { route } = state;
+  const { view, list } = route;
+  const panel = $(view === 'repositories' ? 'repo-list' : 'pr-list');
+  panel.setAttribute('aria-busy', 'true');
+  try {
+    const data = await fetchPage(list, PAGE_SIZE[view]);
+    if (state.route !== route) return null;
+    const last = Math.max(1, Math.ceil(data.total / PAGE_SIZE[view]));
+    if (list.page > last) {
+      goToList(view, { ...list, page: last });
+      return null;
+    }
+    return data;
+  } catch (error) {
+    if (state.route === route) fail(error, panel.id);
+    return null;
+  } finally {
+    if (state.route === route) panel.removeAttribute('aria-busy');
+  }
 }
 
 async function onRoute(moveFocus = false) {
@@ -174,9 +242,13 @@ async function onRoute(moveFocus = false) {
   });
 
   if (moveFocus) window.scrollTo(0, 0);
+  showFilters();
   const settle = motion.enter($(`view-${view}`));
   if (view === 'overview') await loadOverview();
-  else if (view === 'pull-requests') await loadPullRequests();
+  else if (view === 'pull-requests') {
+    void loadRepositoryNames();
+    await loadPullRequests();
+  }
   else if (view === 'repositories') await loadRepositories();
   else {
     state.severity = 'ALL';
@@ -253,79 +325,72 @@ function fail(error, targetId) {
 // ---------------------------------------------------------------------------
 
 async function loadOverview() {
-  const [stats, prs, repos] = await Promise.allSettled([api.stats(), api.pullRequests(), api.repositories()]);
-
-  if (prs.status === 'fulfilled') {
-    state.prs = prs.value;
-    $('hero-title').textContent = views.headline(state.prs);
-    setHtml('hero-chart', views.riskTimeline(state.prs));
-    // The chips are a bonus: without the repository list they show less.
-    setHtml('hero-chips', views.statusChips(state.prs, repos.value));
-    const blocked = filterPullRequests(state.prs, { verdict: 'changes', sort: 'risk' }).filter((pr) => pr.state === 'OPEN');
-    $('blocked').hidden = blocked.length === 0;
-    setHtml('blocked-list', views.pullRequestRows(blocked.slice(0, 5), { branches: false }));
-  } else {
+  let data;
+  try {
+    data = await api.overview();
+  } catch (error) {
     $('hero-title').textContent = 'Your reviews didn’t load';
-    fail(prs.reason, 'hero-chart');
+    fail(error, 'hero-chart');
+    return;
   }
 
-  if (stats.status === 'fulfilled') {
-    if (setHtml('stats', views.statList(stats.value)) && $('view-overview').dataset.entering !== undefined) {
-      motion.countUp($('stats').querySelectorAll('dd'));
-    }
-    setHtml('recent-list', views.recentRows(stats.value.recentReviews));
-    setHtml('severity-panel', views.severityPanel(stats.value));
-    setHtml('verdict-panel', views.verdictPanel(stats.value));
-  } else {
-    fail(stats.reason, 'recent-list');
+  const { stats, highlights } = data;
+  const { blocked, running } = highlights;
+  state.running = running.total > 0;
+  $('hero-title').textContent = views.headline(stats.totalPullRequests, blocked.total);
+  setHtml('hero-chart', views.riskTimeline(highlights.timeline));
+  setHtml('hero-chips', views.statusChips(running, stats.totalRepositories, highlights.autoReviewOn));
+  $('blocked').hidden = blocked.total === 0;
+  $('blocked-all').hidden = blocked.total <= blocked.pullRequests.length;
+  $('blocked-all').textContent = `See all ${blocked.total}`;
+  setHtml('blocked-list', views.pullRequestRows(blocked.pullRequests, { branches: false }));
+
+  if (setHtml('stats', views.statList(stats)) && $('view-overview').dataset.entering !== undefined) {
+    motion.countUp($('stats').querySelectorAll('dd'));
   }
+  setHtml('recent-list', views.recentRows(stats.recentReviews));
+  setHtml('severity-panel', views.severityPanel(stats));
+  setHtml('verdict-panel', views.verdictPanel(stats));
   schedulePoll();
 }
 
 async function loadPullRequests() {
-  try {
-    state.prs = await api.pullRequests();
-  } catch (error) {
-    fail(error, 'pr-list');
-    return;
-  }
+  const data = await loadPage(api.pullRequests);
+  if (!data) return;
+  const { list } = state.route;
+  const { pullRequests, total } = data;
+  state.running = pullRequests.some((pr) => isRunning(pr.reviewSessions?.[0]));
+  state.prListHash = window.location.hash || '#pull-requests';
 
-  const select = $('pr-repo');
-  const chosen = select.value;
-  const repos = new Map(state.prs.filter((pr) => pr.repository).map((pr) => [pr.repository.id, pr.repository.fullName]));
-  select.replaceChildren(
-    new Option('All repositories', ''),
-    ...[...repos].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => new Option(name, id))
-  );
-  if (repos.has(chosen)) select.value = chosen;
-
-  renderPullRequests();
+  $('pr-count').textContent = isFiltered(list) ? `${plural(total, 'pull request')} found` : plural(total, 'pull request');
+  if (total) setHtml('pr-list', views.pullRequestRows(pullRequests));
+  else if (isFiltered(list)) setHtml('pr-list', views.noMatches());
+  else setHtml('pr-list', views.emptyState('No pull requests yet', 'Open one in a connected repository, or use Refresh from GitHub on the Repositories page.'));
+  setHtml('pr-pager', views.pager('pull-requests', list, total, PAGE_SIZE['pull-requests']));
   schedulePoll();
 }
 
-function renderPullRequests() {
-  const shown = filterPullRequests(state.prs, {
-    query: $('pr-search').value,
-    verdict: $('pr-verdict').value,
-    repoId: $('pr-repo').value,
-    sort: $('pr-sort').value,
-  });
-  $('pr-count').textContent =
-    shown.length === state.prs.length ? plural(shown.length, 'pull request') : `${shown.length} of ${plural(state.prs.length, 'pull request')}`;
-
-  if (shown.length) setHtml('pr-list', views.pullRequestRows(shown));
-  else if (state.prs.length) setHtml('pr-list', views.emptyState('Nothing matches', 'Try a different search or clear a filter.'));
-  else setHtml('pr-list', views.emptyState('No pull requests yet', 'Open one in a connected repository, or use Refresh from GitHub on the Repositories page.'));
+/** Fills the repository filter. Without it the rest of the page still works. */
+async function loadRepositoryNames() {
+  const names = await api.repositoryNames().catch(() => null);
+  if (!names) return;
+  const select = $('pr-repo');
+  select.replaceChildren(new Option('All repositories', ''), ...names.map((repo) => new Option(repo.fullName, repo.id)));
+  if (state.route.view === 'pull-requests') select.value = state.route.list.repo;
 }
 
 async function loadRepositories() {
   void showInstallLink();
-  try {
-    state.repositories = await api.repositories();
-    setHtml('repo-list', views.repositoryList(state.repositories));
-  } catch (error) {
-    fail(error, 'repo-list');
-  }
+  const data = await loadPage(api.repositories);
+  if (!data) return;
+  const { list } = state.route;
+  const size = PAGE_SIZE.repositories;
+  state.repositories = data.repositories;
+  // A search box is only useful once there is more than one page.
+  $('repo-toolbar').hidden = data.total <= size && !list.q;
+  if (!data.total && list.q) setHtml('repo-list', views.noMatches());
+  else setHtml('repo-list', views.repositoryList(data.repositories));
+  setHtml('repo-pager', views.pager('repositories', list, data.total, size));
 }
 
 async function showInstallLink() {
@@ -356,15 +421,14 @@ async function loadReport(id) {
 }
 
 function renderReport() {
-  if (state.session) setHtml('view-review', views.report(state.session, state.history, state.severity));
+  if (state.session) setHtml('view-review', views.report(state.session, state.history, state.severity, state.prListHash));
 }
 
 /** While a review is running, refresh the open page until it settles. */
 function schedulePoll(delay = POLL_MS) {
   clearTimeout(state.pollTimer);
   const { view, id } = state.route;
-  const running =
-    view === 'review' ? isRunning(state.session) : view !== 'repositories' && state.prs.some((pr) => isRunning(pr.reviewSessions?.[0]));
+  const running = view === 'review' ? isRunning(state.session) : view !== 'repositories' && state.running;
   if (!running || document.hidden || !state.authenticated) return;
 
   state.pollTimer = setTimeout(() => {
@@ -406,7 +470,7 @@ async function refreshRepositories() {
     fail(error);
     return;
   }
-  await loadRepositories();
+  if (state.route.view === 'repositories') await loadRepositories();
   if (failed.length) toast(`Couldn’t read pull requests from ${failed.join(', ')}. Try again later.`, 'error');
   else toast('Repositories and pull requests are up to date');
 }

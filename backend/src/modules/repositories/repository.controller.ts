@@ -25,7 +25,7 @@ export class RepositoryController {
 
       const pagination = parsePagination(req.query, { limit: 50, maxLimit: 200 });
 
-      const repositories = await RepositoryService.listRepositories(
+      const { repositories, total } = await RepositoryService.listRepositories(
         req.user!.userId,
         { search, autoReviewEnabled: autoReview },
         pagination
@@ -33,6 +33,7 @@ export class RepositoryController {
 
       res.status(200).json({
         repositories,
+        total,
         limit: pagination.limit,
         offset: pagination.offset,
       });
@@ -40,6 +41,11 @@ export class RepositoryController {
       logger.error({ error }, 'Failed to fetch repositories');
       throw error;
     }
+  }
+
+  /** GET /api/repositories/names */
+  public static async getNames(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.status(200).json({ repositories: await RepositoryService.listNames(req.user!.userId) });
   }
 
   /** GET /api/repositories/install-url */
