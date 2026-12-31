@@ -12,38 +12,91 @@
   <a class="skip" href="#main" data-action="skip">Skip to content</a>
 
   <!-- Signed out -->
-  <section id="auth-gate" class="gate" hidden>
-    <div class="gate-text">
+  <div id="auth-gate" class="gate" hidden>
+    <svg hidden><symbol id="gh" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></symbol></svg>
+    <header class="gate-nav">
       <p class="brand"><span class="mark" aria-hidden="true"></span>AI PR Reviewer</p>
-      <h1>Know which pull requests are risky before you merge</h1>
-      <p>The moment a pull request opens, the reviewer posts a walkthrough, a risk score and comments on the exact lines that need work.</p>
-      <p id="auth-error" class="gate-error" role="alert" hidden></p>
-      <button data-action="login" class="btn btn-primary btn-large">
-        <svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-        Connect GitHub
-      </button>
-      <p class="gate-note">You only see repositories your GitHub account can access.</p>
-    </div>
-    <figure class="slab gate-sample">
-      <figcaption>On your pull request, automatically</figcaption>
-      <div class="gate-card">
-        <code>src/orders/search.ts</code>
-        <div class="code"><div>
-          <div class="line" data-type="ctx"><span>41</span><span></span><code>  if (!term) return [];</code></div>
-          <div class="line" data-type="del"><span>42</span><span>−</span><code>  return findByEmail(term);</code></div>
-          <div class="line" data-type="add" data-target><span>42</span><span>+</span><code>  return db.query(sql + term);</code></div>
-          <div class="line" data-type="ctx"><span>43</span><span></span><code>}</code></div>
-        </div></div>
-        <span class="severity" data-severity="CRITICAL">Critical</span>
-        <strong>User input is concatenated into a SQL query</strong>
-        <p>A crafted search term can return every customer’s orders. Bind it as a parameter instead.</p>
-      </div>
-      <ul class="gate-steps">
-        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg>One walkthrough comment, updated on every push</li>
-        <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg>Fixes you can commit with one click</li>
-      </ul>
-    </figure>
-  </section>
+      <nav aria-label="Page">
+        <button data-action="jump" data-target-id="gate-get">What you get</button>
+        <button data-action="jump" data-target-id="gate-how">How it works</button>
+      </nav>
+      <button class="icon-btn" data-action="theme" aria-label="Switch between light and dark" title="Light / dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+      <button data-action="login" class="btn btn-primary "><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg>Connect GitHub</button>
+    </header>
+
+    <main>
+      <section class="gate-hero">
+        <h1>Know which pull requests are risky before you merge</h1>
+        <p class="gate-lede">Open a pull request and the reviewer posts a walkthrough, a risk score and comments on the exact lines that need work.</p>
+        <p id="auth-error" class="gate-error" role="alert" hidden></p>
+        <button data-action="login" class="btn btn-primary btn-large"><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg>Connect GitHub</button>
+        <p class="gate-note">You only see repositories your GitHub account can access.</p>
+
+        <figure class="flow">
+          <figcaption class="sr-only">An example: a pull request is opened, the AI reads the changes, a risk score is given, and a comment appears on GitHub.</figcaption>
+          <svg class="flow-line" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M12 25 C12 85 25 72 37 72 L63 72 C75 72 88 85 88 25"/><path class="flow-pulse" d="M12 25 C12 85 25 72 37 72 L63 72 C75 72 88 85 88 25"/></svg>
+          <ol aria-hidden="true">
+            <li class="card">
+              <span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.500v7M18 15.500V9a3 3 0 0 0-3-3h-3.500"/></svg></span>
+              <strong>Add order search</strong><small><code>search → main</code></small><small><b class="plus">+42</b> <b class="minus">−7</b></small>
+            </li>
+            <li class="card scan"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M4 12h16M4 18h7"/></svg></span><strong>Reads the changes</strong><i></i><i></i><i></i></li>
+            <li class="card"><span class="risk" data-band="high" style="--v:82"><b>82</b></span><strong>High risk</strong><small>1 critical finding</small></li>
+            <li class="card"><span class="tile"><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg></span><strong>Comment posted</strong><small><span class="severity" data-severity="CRITICAL">Line 42</span></small><small>Suggested fix ready</small></li>
+          </ol>
+        </figure>
+      </section>
+
+      <section class="gate-get" id="gate-get">
+        <h2>See the risk first. Read the code second.</h2>
+        <ul>
+          <li><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v16H6zM9 9h6M9 13h6M9 17h3"/></svg></span><h3>A walkthrough in plain words</h3><p>What changed, grouped by file, in one comment that updates with every push.</p></li>
+          <li><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0M12 18l4-6"/></svg></span><h3>A risk score from 0 to 100</h3><p>Start with the pull request most likely to cause trouble, not the newest one.</p></li>
+          <li><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg></span><h3>Fixes you can commit</h3><p>When a suggested fix matches your code exactly, it comes with GitHub’s commit button.</p></li>
+        </ul>
+      </section>
+
+      <section class="gate-split">
+        <div>
+          <h2>One look tells you where to start</h2>
+          <p>Every reviewed pull request is a bar, as tall as its risk. Open one to see each finding on the real code, with the reason it matters.</p>
+          <p>Add your own rules for each repository, and the reviewer checks those too.</p>
+          <button data-action="login" class="btn btn-primary "><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg>Connect GitHub</button>
+        </div>
+        <figure class="report-art" aria-label="Example of the dashboard: a risk chart and one critical finding">
+          <div class="card art-chart"><p><strong>Risk by pull request</strong><small>Example</small></p>
+            <div><i data-band="low" style="height:14%"></i><i data-band="low" style="height:26%"></i><i data-band="medium" style="height:48%"></i><i data-band="low" style="height:18%"></i><i data-band="high" style="height:82%"></i><i data-band="low" style="height:33%"></i><i data-band="low" style="height:12%"></i><i data-band="medium" style="height:56%"></i><i data-band="low" style="height:22%"></i></div></div>
+          <div class="card art-finding">
+            <span class="severity" data-severity="CRITICAL">Critical</span>
+            <strong>User input is joined into a SQL query</strong>
+            <div class="code"><div>
+              <div class="line" data-type="del"><span>42</span><span>−</span><code>return findByEmail(term);</code></div>
+              <div class="line" data-type="add" data-target><span>42</span><span>+</span><code>return db.query(sql + term);</code></div>
+            </div></div>
+          </div>
+        </figure>
+      </section>
+
+      <section class="gate-split is-flipped" id="gate-how">
+        <ol class="route">
+          <li class="card"><span class="tile"><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg></span><div><strong>You open or update a pull request</strong><small>On GitHub, as you always do</small></div></li>
+          <li class="card is-us"><span class="mark" aria-hidden="true"></span><div><strong>The reviewer reads the changes</strong><small>Files that usually hold secrets are left out</small></div></li>
+          <li class="card"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg></span><div><strong>The review appears on the pull request</strong><small>And in your dashboard</small></div></li>
+        </ol>
+        <div>
+          <h2>Reviews start by themselves</h2>
+          <p>Connect GitHub, choose your repositories, and keep working. There is no command to remember and nothing to add to your code.</p>
+          <p>You decide which repositories are reviewed automatically, and can switch each one off at any time.</p>
+          <button data-action="login" class="btn btn-primary "><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg>Connect GitHub</button>
+        </div>
+      </section>
+
+      <section class="gate-end">
+        <h2>Let your next pull request review itself</h2>
+        <button data-action="login" class="btn btn-primary btn-large"><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg>Connect GitHub</button>
+      </section>
+    </main>
+  </div>
 
   <!-- Signed in -->
   <div id="shell" class="shell" hidden>
