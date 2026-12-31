@@ -25,11 +25,17 @@ export interface GitHubPullRequestComment {
 
 /** The part of GitHub's delivery log needed to spot failures. */
 export interface WebhookDeliverySummary {
-  id: number;
+  /** Text, because GitHub's ids are larger than a JavaScript number can hold exactly. */
+  id: string;
   guid: string;
   delivered_at: string;
   status_code: number;
   event: string;
+}
+
+/** Reads GitHub's delivery log without rounding its 19-digit ids. */
+export function parseWebhookDeliveries(json: string): WebhookDeliverySummary[] {
+  return JSON.parse(json.replace(/"id":\s*(\d+)/g, '"id":"$1"'));
 }
 
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
@@ -163,16 +169,21 @@ export class GitHubService {
   /** The latest webhook deliveries GitHub attempted for this App. */
   public static async listWebhookDeliveries(): Promise<WebhookDeliverySummary[]> {
     const { data } = await this.withRetry(
-      () => this.getAppOctokit().apps.listWebhookDeliveries({ per_page: 100 }),
+      () =>
+        this.getAppOctokit().request('GET /app/hook/deliveries', {
+          per_page: 100,
+          request: { parseSuccessResponseBody: false },
+        }),
       'apps.listWebhookDeliveries'
     );
-    return data;
+    // Unparsed on request, so this is the response stream, whatever the types say.
+    return parseWebhookDeliveries(await new Response(data as unknown as ReadableStream).text());
   }
 
   /** Asks GitHub to send one delivery again, with its original id. */
-  public static async redeliverWebhook(deliveryId: number): Promise<void> {
+  public static async redeliverWebhook(deliveryId: string): Promise<void> {
     await this.withRetry(
-      () => this.getAppOctokit().apps.redeliverWebhookDelivery({ delivery_id: deliveryId }),
+      () => this.getAppOctokit().request(`POST /app/hook/deliveries/${deliveryId}/attempts`),
       'apps.redeliverWebhookDelivery',
       true
     );

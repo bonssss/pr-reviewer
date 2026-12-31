@@ -18,7 +18,7 @@ const FIRST_CHECK_MS = 10_000;
 const INTERVAL_MS = 60_000;
 
 /** Ids of the deliveries to ask for again, oldest first. */
-export function selectMissedDeliveries(deliveries: WebhookDeliverySummary[], now = Date.now()): number[] {
+export function selectMissedDeliveries(deliveries: WebhookDeliverySummary[], now = Date.now()): string[] {
   const byGuid = new Map<string, WebhookDeliverySummary[]>();
   for (const delivery of deliveries) {
     if (!EVENTS.has(delivery.event)) continue;
