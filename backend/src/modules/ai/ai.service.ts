@@ -155,12 +155,33 @@ export class AIService {
 
     // Post-process and sanitize review findings
     const reviewablePaths = new Set(diffSummary.files.map((f) => f.filePath));
-    const validIssues = rawOutput.issues.filter((issue) => {
-      // Ensure file actually exists in the PR diff
-      return reviewablePaths.has(issue.filePath);
-    });
-
     const patches = new Map(diffSummary.files.map((file) => [file.filePath, file.patch]));
+    const validIssues = rawOutput.issues
+      // Ensure file actually exists in the PR diff
+      .filter((issue) => reviewablePaths.has(issue.filePath))
+      .map((issue) => {
+        // The quoted code is more reliable than the model's line counting.
+        const target =
+          issue.side === 'RIGHT'
+            ? DiffParser.locateReplacement(
+                patches.get(issue.filePath),
+                issue.lineNumber,
+                issue.originalCode,
+                issue.suggestion
+              )
+            : null;
+        const inside =
+          !target || (issue.lineNumber >= target.startLine && issue.lineNumber <= target.endLine);
+        return inside ? issue : { ...issue, lineNumber: target.endLine };
+      });
+    // Stored as reviewed: the publisher reads the walkthrough and quoted code.
+    rawOutput = {
+      ...rawOutput,
+      issues: validIssues,
+      walkthrough: rawOutput.walkthrough
+        .map((entry) => ({ ...entry, files: entry.files.filter((file) => reviewablePaths.has(file)) }))
+        .filter((entry) => entry.files.length > 0),
+    };
 
     const criticalIssues = validIssues.filter((i) => i.severity === 'CRITICAL').length;
     const highIssues = validIssues.filter((i) => i.severity === 'HIGH').length;
@@ -394,6 +415,13 @@ export class AIService {
       riskScore,
       recommendation,
       issues,
+      walkthrough: diffSummary.files
+        .filter((file) => !file.isIgnored)
+        .slice(0, 12)
+        .map((file) => ({
+          files: [file.filePath],
+          change: `File ${file.status}: ${file.additions} lines added, ${file.deletions} removed.`,
+        })),
     };
   }
 }

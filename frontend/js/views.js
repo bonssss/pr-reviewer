@@ -39,9 +39,8 @@ const severityTag = (severity) =>
 
 const riskMeter = (score) => {
   const band = riskBand(score);
-  if (band.id === 'none') return '<span class="risk" data-band="none" aria-label="No risk score">–</span>';
-  return `<span class="risk" data-band="${band.id}" aria-label="Risk ${e(score)} of 100, ${band.label.toLowerCase()}">
-    <b>${e(score)}</b><i><i style="width:${Number(score)}%"></i></i></span>`;
+  if (band.id === 'none') return '<span class="risk" data-band="none" role="img" aria-label="No risk score">–</span>';
+  return `<span class="risk" data-band="${band.id}" style="--v:${Number(score)}" role="img" aria-label="Risk ${e(score)} of 100, ${band.label.toLowerCase()}"><b>${e(score)}</b></span>`;
 };
 
 export const emptyState = (title, text) =>
@@ -60,6 +59,21 @@ export function headline(prs) {
   return `${plural(blocked.length, 'open pull request')} ${blocked.length === 1 ? 'needs' : 'need'} changes`;
 }
 
+/** What the reviewer is doing right now, and whether it runs by itself. */
+export function statusChips(prs, repositories) {
+  const running = prs.filter((pr) => isRunning(pr.reviewSessions?.[0]));
+  const chips = running
+    .slice(0, 3)
+    .map((pr) => `<a href="#review/${e(pr.reviewSessions[0].id)}" data-state="running">Reviewing #${e(pr.number)} now</a>`);
+  if (repositories?.length) {
+    const on = repositories.filter((repo) => repo.autoReviewEnabled).length;
+    chips.push(
+      `<a href="#repositories" data-state="${on ? 'on' : 'off'}">${on ? `Automatic reviews on in ${on} of ${plural(repositories.length, 'repository', 'repositories')}` : 'Automatic reviews are off'}</a>`
+    );
+  }
+  return chips.join('');
+}
+
 const CHART_LIMIT = 40;
 
 /** One bar per scored pull request, oldest to newest. Each bar opens its report. */
@@ -75,11 +89,11 @@ export function riskTimeline(prs) {
   }
 
   const bars = scored
-    .map(({ pr, session }) => {
+    .map(({ pr, session }, i) => {
       const band = riskBand(session.riskScore);
       return `<li><a href="#review/${e(session.id)}" data-band="${band.id}"
         data-tip="${e(`#${pr.number} ${pr.title}`)}" data-tip-sub="${e(`Risk ${session.riskScore} · ${verdictOf(session).label} · ${relativeTime(session.createdAt)}`)}"
-        aria-label="${e(`#${pr.number} ${pr.title}, risk ${session.riskScore} of 100, ${band.label.toLowerCase()}`)}"><i style="height:${Math.max(session.riskScore, 2)}%"></i></a></li>`;
+        aria-label="${e(`#${pr.number} ${pr.title}, risk ${session.riskScore} of 100, ${band.label.toLowerCase()}`)}"><i style="height:${Math.max(session.riskScore, 2)}%;--i:${i}"></i></a></li>`;
     })
     .join('');
 
@@ -221,7 +235,7 @@ export function repositoryList(repositories) {
 /* ---- Review report ------------------------------------------------------- */
 
 function codeBlock(comment) {
-  const lines = parseHunk(comment.diffHunk, comment.lineNumber, comment.side);
+  const lines = parseHunk(comment.diffHunk, comment.lineNumber, comment.side).filter((line) => line.type !== 'hunk' || line.text);
   if (!lines.length) return '';
   const sign = { add: '+', del: '−', ctx: '', hunk: '' };
   return `<div class="code" tabindex="0" role="region" aria-label="Code around line ${e(comment.lineNumber)}"><div>${lines
@@ -250,6 +264,15 @@ const VERDICT_SENTENCE = {
   running: 'Review in progress',
   failed: 'The review did not finish',
 };
+
+/** The AI's file-by-file summary. Older reviews were stored without one. */
+function whatChanged(session) {
+  const entries = session.rawAiResponse?.walkthrough;
+  if (session.status !== 'COMPLETED' || !Array.isArray(entries) || !entries.length) return '';
+  return `<section class="changes"><h2>What changed</h2><ul class="rows">${entries
+    .map((entry) => `<li><div>${(entry.files ?? []).map((file) => `<code>${e(file)}</code>`).join('')}</div><p>${prose(entry.change)}</p></li>`)
+    .join('')}</ul></section>`;
+}
 
 export function report(session, history, filter) {
   const pr = session.pullRequest;
@@ -315,12 +338,13 @@ export function report(session, history, filter) {
       <div class="report-actions">${ghLink(pr.htmlUrl, 'Open on GitHub')}${publish}
         <button class="btn btn-primary" data-action="rerun" data-pr-id="${e(session.prId)}" ${isRunning(session) ? 'disabled' : ''}>${icon('rerun')}Review again</button></div>
     </header>
-    <section class="slab outcome" aria-label="Outcome">
+    <section class="slab outcome" data-outcome="${verdict.id}" aria-label="Outcome">
       <div class="outcome-text"><p class="outcome-verdict" data-verdict="${verdict.id}">${icon(verdict.id)}${VERDICT_SENTENCE[verdict.id]}</p>
         <p class="outcome-summary">${prose(summary)}</p>
         <p class="row-meta">${facts.filter(Boolean).map((fact) => `<span>${fact}</span>`).join('')}</p></div>
-      ${band.id === 'none' ? '' : `<div class="outcome-risk" data-band="${band.id}"><p><b>${e(session.riskScore)}</b> of 100</p><div class="scale"><i style="width:${Number(session.riskScore)}%"></i></div><p>${band.label} risk</p></div>`}
+      ${band.id === 'none' ? '' : `<div class="outcome-risk">${riskMeter(session.riskScore)}<p>${band.label} risk</p></div>`}
     </section>
+    ${whatChanged(session)}
     <div class="report-body">
       ${nav || runs ? `<aside>${nav}${runs}</aside>` : ''}
       <div class="findings">${comments.length ? `<div class="segments" role="group" aria-label="Filter findings by severity">${filters}</div>` : ''}${findings}</div>

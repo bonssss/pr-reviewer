@@ -27,7 +27,7 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
 export class GitHubService {
   private static cachedPrivateKey: string | null = null;
-  private static cachedInstallUrl: string | null = null;
+  private static cachedApp: { slug: string; htmlUrl: string } | null = null;
 
   /**
    * Resolves the GitHub App private key from an environment variable or a file.
@@ -133,16 +133,22 @@ export class GitHubService {
 
   /** Page where a user installs this GitHub App; null when it is not configured. */
   public static async getInstallUrl(): Promise<string | null> {
+    const app = await this.getApp();
+    return app && `${app.htmlUrl}/installations/new`;
+  }
+
+  /** Name and page of this GitHub App; null when it is not configured. */
+  private static async getApp(): Promise<{ slug: string; htmlUrl: string } | null> {
     if (!this.isConfigured()) return null;
-    if (!this.cachedInstallUrl) {
+    if (!this.cachedApp) {
       const { data } = await this.withRetry(
         () => this.getAppOctokit().apps.getAuthenticated(),
         'apps.getAuthenticated'
       );
-      if (!data) return null;
-      this.cachedInstallUrl = `${data.html_url}/installations/new`;
+      if (!data?.slug) return null;
+      this.cachedApp = { slug: data.slug, htmlUrl: data.html_url };
     }
-    return this.cachedInstallUrl;
+    return this.cachedApp;
   }
 
   /** Authenticate Octokit as the GitHub App itself. */
@@ -515,7 +521,14 @@ export class GitHubService {
       commitId: string;
       event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT';
       body: string;
-      comments?: Array<{ path: string; line: number; side: 'RIGHT' | 'LEFT'; body: string }>;
+      comments?: Array<{
+        path: string;
+        line: number;
+        side: 'RIGHT' | 'LEFT';
+        start_line?: number;
+        start_side?: 'RIGHT' | 'LEFT';
+        body: string;
+      }>;
     }
   ): Promise<{ id: number; htmlUrl?: string }> {
     const octokit = this.getInstallationOctokit(installationId);
@@ -537,7 +550,68 @@ export class GitHubService {
     return { id: data.id, htmlUrl: data.html_url };
   }
 
-  /** Fallback when inline review comments are rejected (e.g. 422 on stale lines). */
+  /**
+   * Creates or edits this app's own marked comment on a pull request. `render`
+   * receives the current body (null when there is none) and may return null to
+   * leave everything as it is.
+   */
+  public static async upsertMarkedComment(
+    owner: string,
+    repo: string,
+    issueNumber: number,
+    installationId: number | bigint,
+    marker: string,
+    render: (existingBody: string | null) => string | null
+  ): Promise<void> {
+    const app = await this.getApp();
+    if (!app) throw new Error('GitHub App is not configured');
+    const octokit = this.getInstallationOctokit(installationId);
+    let existing: { id: number; body?: string } | undefined;
+
+    for (let page = 1; page <= 10 && !existing; page += 1) {
+      const { data } = await this.withRetry(
+        () => octokit.issues.listComments({ owner, repo, issue_number: issueNumber, per_page: 100, page }),
+        'issues.listComments'
+      );
+      // Anyone can paste the marker, so the author has to be this app.
+      existing = data.find(
+        (comment) => comment.user?.login === `${app.slug}[bot]` && comment.body?.includes(marker)
+      );
+      if (data.length < 100) break;
+    }
+
+    const body = render(existing?.body ?? null);
+    if (body === null) return;
+
+    if (existing) {
+      const { id } = existing;
+      // Setting the same body twice is harmless, so this may be retried.
+      await this.withRetry(
+        () => octokit.issues.updateComment({ owner, repo, comment_id: id, body }),
+        'issues.updateComment'
+      );
+    } else {
+      await this.createIssueComment(owner, repo, issueNumber, installationId, body);
+    }
+  }
+
+  /** Withdraws one of this app's own reviews, e.g. an outdated change request. */
+  public static async dismissReview(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    installationId: number | bigint,
+    reviewId: number,
+    message: string
+  ): Promise<void> {
+    const octokit = this.getInstallationOctokit(installationId);
+    await this.withRetry(
+      () =>
+        octokit.pulls.dismissReview({ owner, repo, pull_number: pullNumber, review_id: reviewId, message }),
+      'pulls.dismissReview'
+    );
+  }
+
   public static async createIssueComment(
     owner: string,
     repo: string,

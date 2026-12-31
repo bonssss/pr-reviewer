@@ -237,12 +237,14 @@ function fail(error, targetId) {
 // ---------------------------------------------------------------------------
 
 async function loadOverview() {
-  const [stats, prs] = await Promise.allSettled([api.stats(), api.pullRequests()]);
+  const [stats, prs, repos] = await Promise.allSettled([api.stats(), api.pullRequests(), api.repositories()]);
 
   if (prs.status === 'fulfilled') {
     state.prs = prs.value;
     $('hero-title').textContent = views.headline(state.prs);
     setHtml('hero-chart', views.riskTimeline(state.prs));
+    // The chips are a bonus: without the repository list they show less.
+    setHtml('hero-chips', views.statusChips(state.prs, repos.value));
     const blocked = filterPullRequests(state.prs, { verdict: 'changes', sort: 'risk' }).filter((pr) => pr.state === 'OPEN');
     $('blocked').hidden = blocked.length === 0;
     setHtml('blocked-list', views.pullRequestRows(blocked.slice(0, 5), { branches: false }));

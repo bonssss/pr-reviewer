@@ -291,6 +291,8 @@ export class ReviewWorker extends EventEmitter {
         throw new Error(`Invalid repoFullName: ${job.repoFullName}`);
       }
 
+      await ReviewPublisherService.announceStart(job);
+
       const files = await GitHubService.getPullRequestFiles(
         owner,
         repo,
@@ -391,6 +393,7 @@ export class ReviewWorker extends EventEmitter {
         logger.debug({ updateError }, 'Failed to record failed review status');
       });
 
+    await ReviewPublisherService.announceFailure(job);
     this.emit('job:failed', { job, error });
   }
 

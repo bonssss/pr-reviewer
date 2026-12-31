@@ -24,6 +24,8 @@ export const ReviewIssueSchema = z.object({
   category: IssueCategorySchema,
   title: z.string().min(3).max(150),
   message: z.string().min(10),
+  /** The exact current lines that `suggestion` replaces, quoted by the model. */
+  originalCode: z.string().optional().nullable(),
   suggestion: z.string().optional().nullable(),
   diffHunk: z.string().optional().nullable(),
 });
@@ -34,6 +36,11 @@ export const StructuredReviewOutputSchema = z.object({
   riskScore: z.number().int().min(0).max(100),
   recommendation: ReviewRecommendationSchema,
   issues: z.array(ReviewIssueSchema).default([]),
+  /** Optional extra: a malformed walkthrough must not fail the review. */
+  walkthrough: z
+    .array(z.object({ files: z.array(z.string().min(1)).min(1), change: z.string().min(1) }))
+    .catch([])
+    .default([]),
 });
 export type StructuredReviewOutput = z.infer<typeof StructuredReviewOutputSchema>;
 

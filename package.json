@@ -11,7 +11,7 @@
     "dev": "npm run dev --workspace=backend",
     "dev:backend": "npm run dev --workspace=backend",
     "dev:frontend": "npm run dev --workspace=frontend",
-    "dev:all": "concurrently \"npm run dev --workspace=backend\" \"npm run dev --workspace=frontend\"",
+    "dev:all": "concurrently -n api,web,github \"npm run dev --workspace=backend\" \"npm run dev --workspace=frontend\" \"npm run webhook:proxy --workspace=backend\"",
     "build": "npm run build --workspaces",
     "build:backend": "npm run build --workspace=backend",
     "build:frontend": "npm run build --workspace=frontend",

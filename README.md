@@ -10,7 +10,7 @@ small static dashboard.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-blue.svg)
 ![Prisma](https://img.shields.io/badge/Prisma-5.22-darkblue.svg)
 ![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-purple.svg)
-![Tests](https://img.shields.io/badge/Tests-148%20Passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/Tests-156%20Passed-brightgreen.svg)
 
 ---
 
@@ -31,6 +31,10 @@ small static dashboard.
 - **Secret filtering** — `.env`, key material, cloud credentials and
   generated artefacts are stripped from the diff *before* it is sent to the AI
   provider. Patches that still look like they contain credentials are dropped.
+- **Reviews on the pull request** — opening a PR posts a "reviewing" comment that
+  turns into a walkthrough (verdict, risk, changes by file, findings) and is
+  edited in place on every push. Findings become inline comments, with a commit
+  button only when the replaced code matches the diff exactly.
 - **Safe publishing** — markdown is escaped, suggestion blocks cannot break out
   of their code fences, inline comments are validated against the diff, and
   422 failures fall back to a single issue comment. Publishing is idempotent
@@ -102,7 +106,7 @@ npm ci
 cp backend/.env.example backend/.env     # then fill in the secrets
 npm run db:generate
 npm run db:push                          # or: npm run db:migrate
-npm run dev:all                          # backend :3000, dashboard :5173
+npm run dev:all                          # backend :3000, dashboard :5173, GitHub webhook relay
 ```
 
 The backend also serves the dashboard source at `http://localhost:3000/dashboard`,
