@@ -53,7 +53,7 @@ async function bootstrap(): Promise<void> {
     const server = app.listen(env.PORT, () => {
       logger.info(
         { port: env.PORT, env: env.NODE_ENV },
-        'AI GitHub PR Reviewer API is listening'
+        'Preglance API is listening'
       );
     });
 

@@ -107,7 +107,7 @@ export function formatWalkthrough(params: WalkthroughParams): string {
   const { findings, unplaced = [], changes, riskScore } = params;
   const parts: string[] = [
     WALKTHROUGH_MARKER,
-    '## AI review',
+    '## Preglance review',
     verdict(params.recommendation, findings.length),
     `**Risk ${riskScore}/100** ${riskBar(riskScore)} ${riskLabel(riskScore)}`,
     `### Walkthrough\n\n${safeText(params.summary)}`,

@@ -155,7 +155,7 @@ export function createApp(): Express {
     }
 
     res.json({
-      name: 'AI-Powered GitHub Pull Request Reviewer API',
+      name: 'Preglance API',
       status: 'online',
       version: '1.0.0',
       dashboard: '/dashboard',

@@ -44,7 +44,7 @@ describe('Phase 1: Project Setup Verification', () => {
   it('GET / should return 200 OK with service metadata', async () => {
     const res = await request(app).get('/');
     expect(res.status).toBe(200);
-    expect(res.body.name).toBe('AI-Powered GitHub Pull Request Reviewer API');
+    expect(res.body.name).toBe('Preglance API');
     expect(res.body.status).toBe('online');
     expect(res.body.version).toBe('1.0.0');
   });

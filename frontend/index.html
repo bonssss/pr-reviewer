@@ -4,7 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>AI Pull Request Reviewer - Dashboard</title>
+  <title>Preglance</title>
+  <meta name="theme-color" content="#f3f7fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0d131d" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="./icons/favicon.ico" sizes="32x32">
+  <link rel="icon" href="./icons/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="stylesheet" href="./tailwind.css">
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -15,7 +20,7 @@
   <div id="auth-gate" class="gate" hidden>
     <svg hidden><symbol id="gh" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></symbol></svg>
     <header class="gate-nav">
-      <p class="brand"><span class="mark" aria-hidden="true"></span>AI PR Reviewer</p>
+      <p class="brand"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-ring" pathLength="1" d="M13.200 19.900A8 8 0 1 1 20.900 21"/><path class="mark-branch" pathLength="1" d="M6 26.500h3.500C15 26.500 18 22 18 13.500"/><circle class="mark-commit" cx="18" cy="13.500" r="3.400"/></svg>Preglance</p>
       <nav aria-label="Page">
         <button data-action="jump" data-target-id="gate-get">What you get</button>
         <button data-action="jump" data-target-id="gate-how">How it works</button>
@@ -80,7 +85,7 @@
       <section class="gate-split is-flipped" id="gate-how">
         <ol class="route">
           <li class="card"><span class="tile"><svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><use href="#gh"/></svg></span><div><strong>You open or update a pull request</strong><small>On GitHub, as you always do</small></div></li>
-          <li class="card is-us"><span class="mark" aria-hidden="true"></span><div><strong>The reviewer reads the changes</strong><small>Files that usually hold secrets are left out</small></div></li>
+          <li class="card is-us"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-ring" pathLength="1" d="M13.200 19.900A8 8 0 1 1 20.900 21"/><path class="mark-branch" pathLength="1" d="M6 26.500h3.500C15 26.500 18 22 18 13.500"/><circle class="mark-commit" cx="18" cy="13.500" r="3.400"/></svg><div><strong>The reviewer reads the changes</strong><small>Files that usually hold secrets are left out</small></div></li>
           <li class="card"><span class="tile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.500 4.500 4.500L19 7"/></svg></span><div><strong>The review appears on the pull request</strong><small>And in your dashboard</small></div></li>
         </ol>
         <div>
@@ -101,7 +106,7 @@
   <!-- Signed in -->
   <div id="shell" class="shell" hidden>
     <header class="side">
-      <a class="brand" href="#overview"><span class="mark" aria-hidden="true"></span><span>AI PR Reviewer</span></a>
+      <a class="brand" href="#overview"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="mark-ring" pathLength="1" d="M13.200 19.900A8 8 0 1 1 20.900 21"/><path class="mark-branch" pathLength="1" d="M6 26.500h3.500C15 26.500 18 22 18 13.500"/><circle class="mark-commit" cx="18" cy="13.500" r="3.400"/></svg><span>Preglance</span></a>
       <nav id="nav-tabs" aria-label="Main">
         <a href="#overview" data-tab="overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Overview</a>
         <a href="#pull-requests" data-tab="pull-requests"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.500v7M18 15.500V9a3 3 0 0 0-3-3h-3.500"/></svg>Pull requests</a>
