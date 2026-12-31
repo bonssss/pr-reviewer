@@ -6,7 +6,7 @@
  * covers small things (a ring, an icon, a bar); panels get a light wash.
  */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   --bg: light-dark(#f3f7fb, #0d131d);
   --surface: light-dark(#ffffff, #151d2a);
@@ -36,7 +36,6 @@
   --mono: "Ubuntu Sans Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --radius: 14px;
 }
-:root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
 
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }

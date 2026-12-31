@@ -142,6 +142,8 @@ export function createApp(): Express {
       }
       next();
     });
+    // Vite copies public/ to the site root. Do the same when serving the source files.
+    app.use(express.static(path.join(frontendDir, 'public'), { index: false, dotfiles: 'deny' }));
   }
 
   app.get('/', (req: Request, res: Response) => {

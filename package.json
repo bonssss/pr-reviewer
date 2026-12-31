@@ -1,7 +1,13 @@
 {
   "name": "pr-reviewer-monorepo",
   "version": "1.0.0",
-  "description": "Production-grade AI GitHub Pull Request Reviewer",
+  "description": "Preglance: automatic AI reviews for GitHub pull requests",
+  "homepage": "https://preglance.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bonssss/pr-reviewer.git"
+  },
+  "bugs": "https://github.com/bonssss/pr-reviewer/issues",
   "private": true,
   "workspaces": [
     "backend",

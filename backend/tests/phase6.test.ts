@@ -152,7 +152,7 @@ describe('Phase 6: Web Dashboard Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('text/html');
-      expect(res.text).toContain('<title>Preglance</title>');
+      expect(res.text).toContain('<title>Preglance');
       expect(res.text).toContain('view-overview');
       expect(res.text).toContain('view-repositories');
       expect(res.text).toContain('view-pull-requests');
@@ -165,7 +165,20 @@ describe('Phase 6: Web Dashboard Integration Tests', () => {
 
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toContain('text/html');
-      expect(res.text).toContain('<title>Preglance</title>');
+      expect(res.text).toContain('<title>Preglance');
+    });
+
+    it('starts in light mode and serves the files the page head points to', async () => {
+      const page = await request(app).get('/').set('Accept', 'text/html');
+      expect(page.text).toContain('<html lang="en" data-theme="light">');
+      expect(page.text).toContain('<meta name="description"');
+      expect(page.text).toContain('<meta property="og:image" content="https://preglance.vercel.app/share.png">');
+
+      for (const [file, type] of [['/theme.js', 'javascript'], ['/share.png', 'image/png'], ['/robots.txt', 'text/plain']]) {
+        const res = await request(app).get(file);
+        expect(res.status, file).toBe(200);
+        expect(res.headers['content-type'], file).toContain(type);
+      }
     });
 
     it('GET / with Accept: application/json should return JSON API metadata', async () => {

@@ -40,7 +40,6 @@ const state = {
 // ---------------------------------------------------------------------------
 
 async function init() {
-  applyTheme(readTheme());
   bindEvents();
 
   const authError = consumeAuthError();
@@ -117,9 +116,8 @@ const ACTIONS = {
   },
   logout: () => void logout(),
   theme: (target) => {
-    const dark = getComputedStyle(document.documentElement).colorScheme.trim() === 'dark'
-      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    motion.themeReveal(target, () => applyTheme(dark ? 'light' : 'dark', true));
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    motion.themeReveal(target, () => applyTheme(next));
   },
   refresh: (target) => void busy(target, () => loadOverview()),
   retry: () => void onRoute(),
@@ -595,14 +593,6 @@ function showTip(node) {
   tip.style.top = `${Math.max(8, top - box.height - 8)}px`;
 }
 
-function readTheme() {
-  try {
-    return localStorage.getItem('theme');
-  } catch {
-    return null;
-  }
-}
-
 /** Reads a small preference, or stores it when a value is given (null removes it). */
 function remember(key, value) {
   try {
@@ -615,10 +605,11 @@ function remember(key, value) {
   return null;
 }
 
-function applyTheme(theme, save = false) {
-  if (theme !== 'light' && theme !== 'dark') return;
+/** Switches the theme and keeps the choice. public/theme.js restores it on the next visit. */
+function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  if (save) remember('theme', theme);
+  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0d131d' : '#f3f7fb';
+  remember('theme', theme);
 }
 
 void init();
