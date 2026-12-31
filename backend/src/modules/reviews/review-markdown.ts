@@ -165,7 +165,7 @@ export function formatWalkthrough(params: WalkthroughParams): string {
   }
 
   const seconds = params.executionTimeMs ? ` in ${Math.max(1, Math.round(params.executionTimeMs / 1000))} s` : '';
-  const footer = `<sub>Reviewed commit \`${params.commitSha.slice(0, 7)}\` with ${codeSpan(params.aiModel)}${seconds}. This comment updates when you push.</sub>`;
+  const footer = `<sub>Reviewed commit \`${params.commitSha.slice(0, 7)}\` with ${codeSpan(params.aiModel)}${seconds}. This comment updates when you push. Comment \`/review\` to review again.</sub>`;
 
   let body = parts.join('\n\n');
   if (body.length > MAX_BODY) {
@@ -192,7 +192,7 @@ export const reviewingStatus = (commitSha: string) =>
   `> [!NOTE]\n> **Reviewing commit \`${commitSha.slice(0, 7)}\`…** The walkthrough and comments will appear here shortly.`;
 
 export const failedStatus = (commitSha: string) =>
-  `> [!WARNING]\n> **The review of commit \`${commitSha.slice(0, 7)}\` could not be completed.** Push a new commit, or start it again from the dashboard.`;
+  `> [!WARNING]\n> **The review of commit \`${commitSha.slice(0, 7)}\` could not be completed.** Comment \`/review\` to try again, or start it from the dashboard.`;
 
 /** Body of the GitHub review that carries the inline comments. */
 export function formatReviewBody(inlineCount: number, recommendation: WalkthroughParams['recommendation']): string {

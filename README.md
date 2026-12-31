@@ -12,7 +12,7 @@ small static dashboard.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16+-blue.svg)
 ![Prisma](https://img.shields.io/badge/Prisma-5.22-darkblue.svg)
 ![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-purple.svg)
-![Tests](https://img.shields.io/badge/Tests-178%20Passed-brightgreen.svg)
+![Tests](https://img.shields.io/badge/Tests-188%20Passed-brightgreen.svg)
 
 ---
 
@@ -42,7 +42,11 @@ small static dashboard.
   credentials) are listed as "Not reviewed", and a partial review never
   approves a pull request.
 - **Drafts wait** — a draft is reviewed once it is marked ready for review, or
-  earlier if you start a review from the dashboard.
+  earlier if you ask for a review.
+- **`/review` command** — someone with write access can comment `/review` on an
+  open pull request to review its latest commit, even when automatic reviews are
+  off for the repository. 👀 means it was accepted, 😕 that it was refused
+  (no write access, closed pull request, or reviews disabled on the server).
 - **Safe publishing** — markdown is escaped, suggestion blocks cannot break out
   of their code fences, inline comments are validated against the diff, and
   422 failures fall back to a single issue comment. Publishing is idempotent
@@ -170,7 +174,8 @@ validated against a strict schema.
 3. Set the webhook URL to `${BACKEND_URL}/api/webhooks/github` and choose a
    webhook secret.
 4. Grant **read** access to contents and metadata, and **read & write** access to
-   pull requests (needed to post reviews). Subscribe to **Pull request** events.
+   pull requests (needed to post reviews) and issues (GitHub requires it for the
+   `/review` command). Subscribe to **Pull request** and **Issue comment** events.
 5. Put the values in `backend/.env`, install the app on a repository, and sign
    in through the dashboard.
 
