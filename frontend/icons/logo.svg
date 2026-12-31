@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>AI PR Reviewer</title>
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1c7ad6"/><stop offset="1" stop-color="#0f8f78"/></linearGradient></defs>
+  <rect width="32" height="32" rx="8" fill="url(#g)"/>
+  <g fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">
+    <path d="M13.200 19.900A8 8 0 1 1 20.900 21"/>
+    <path d="M6 26.500h3.500C15 26.500 18 22 18 13.500"/>
+  </g>
+  <circle cx="18" cy="13.500" r="3.400" fill="#ffc94d"/>
+</svg>

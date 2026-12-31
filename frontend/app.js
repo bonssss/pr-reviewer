@@ -1,6 +1,7 @@
 import { sanitizeUrl } from './sanitize.js';
 import { api } from './js/api.js';
 import { filterPullRequests, isRunning, plural } from './js/format.js';
+import * as motion from './js/motion.js';
 import * as views from './js/views.js';
 
 const $ = (id) => document.getElementById(id);
@@ -93,10 +94,10 @@ const ACTIONS = {
     $('main').focus();
   },
   logout: () => void logout(),
-  theme: () => {
+  theme: (target) => {
     const dark = getComputedStyle(document.documentElement).colorScheme.trim() === 'dark'
       || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
-    applyTheme(dark ? 'light' : 'dark', true);
+    motion.themeReveal(target, () => applyTheme(dark ? 'light' : 'dark', true));
   },
   refresh: (target) => void busy(target, () => loadOverview()),
   retry: () => void onRoute(),
@@ -109,7 +110,7 @@ const ACTIONS = {
   copy: (target) => void copy(target),
   jump: (target) =>
     $(target.dataset.targetId)?.scrollIntoView({
-      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      behavior: motion.isReduced() ? 'auto' : 'smooth',
     }),
   'filter-findings': (target) => {
     state.severity = target.dataset.severityFilter;
@@ -162,6 +163,7 @@ async function onRoute(moveFocus = false) {
   });
 
   if (moveFocus) window.scrollTo(0, 0);
+  const settle = motion.enter($(`view-${view}`));
   if (view === 'overview') await loadOverview();
   else if (view === 'pull-requests') await loadPullRequests();
   else if (view === 'repositories') await loadRepositories();
@@ -170,6 +172,7 @@ async function onRoute(moveFocus = false) {
     if (state.session?.id !== id) setHtml('view-review', '<p class="loading">Loading the review…</p>');
     await loadReport(id);
   }
+  settle();
 
   if (moveFocus && state.route.view === view && state.route.id === id) {
     document.querySelector(`#view-${view} h1`)?.focus({ preventScroll: true });
@@ -200,6 +203,7 @@ function showGate(message = '') {
   document.body.dataset.state = 'ready';
   $('shell').hidden = true;
   $('auth-gate').hidden = false;
+  motion.revealOnScroll(document.querySelectorAll('.gate main > section:not(.gate-hero)'));
   $('auth-error').textContent = message;
   $('auth-error').hidden = !message;
 }
@@ -254,7 +258,9 @@ async function loadOverview() {
   }
 
   if (stats.status === 'fulfilled') {
-    setHtml('stats', views.statList(stats.value));
+    if (setHtml('stats', views.statList(stats.value)) && $('view-overview').dataset.entering !== undefined) {
+      motion.countUp($('stats').querySelectorAll('dd'));
+    }
     setHtml('recent-list', views.recentRows(stats.value.recentReviews));
     setHtml('severity-panel', views.severityPanel(stats.value));
     setHtml('verdict-panel', views.verdictPanel(stats.value));
@@ -464,19 +470,23 @@ async function copy(button) {
 const rendered = new Map();
 
 /** Skips identical markup, so polling never steals focus or scroll position. */
+/** Returns whether the page changed. */
 function setHtml(id, html) {
-  if (rendered.get(id) === html) return;
+  if (rendered.get(id) === html) return false;
   rendered.set(id, html);
   $(id).innerHTML = html;
+  return true;
 }
 
 async function busy(button, task) {
   if (button.disabled) return;
   button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
   try {
     await task();
   } finally {
     button.disabled = false;
+    button.removeAttribute('aria-busy');
   }
 }
 
