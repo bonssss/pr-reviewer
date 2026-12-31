@@ -745,7 +745,8 @@ describe('Security & Hardening', () => {
         where: { githubRepoId: GH_REPO_WEBHOOK },
       });
       expect(updatedRepo?.webhookActive).toBe(false);
-      expect(updatedRepo?.autoReviewEnabled).toBe(false);
+      // The owner's preference survives, so a reinstall restores it.
+      expect(updatedRepo?.autoReviewEnabled).toBe(true);
     });
 
     it('acknowledges unknown events without touching business state', async () => {

@@ -5,11 +5,12 @@ import {
   requirePullRequestAccess,
   requireReviewSessionAccess,
 } from '../auth/auth.middleware.js';
-import { rerunRateLimiter } from '../../config/rate-limit.js';
+import { requireTrustedMutation, rerunRateLimiter } from '../../config/rate-limit.js';
 import { asyncHandler } from '../../utils/errors.js';
 
 export const reviewRouter = Router();
 
+reviewRouter.use(requireTrustedMutation);
 reviewRouter.use(authenticateToken);
 
 reviewRouter.get(

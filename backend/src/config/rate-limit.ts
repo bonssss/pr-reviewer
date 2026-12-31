@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import rateLimit, { Options } from 'express-rate-limit';
-import { env } from '../config/env.js';
+import { env, getAllowedOrigins } from '../config/env.js';
 import { AppError } from '../utils/errors.js';
 
 /**
@@ -33,6 +33,12 @@ export const authRateLimiter = createRateLimiter({
 
 /** Protects expensive, billable operations (AI re-reviews). */
 export const rerunRateLimiter = createRateLimiter({
+  max: env.RERUN_RATE_LIMIT_MAX,
+  windowMs: 60_000,
+});
+
+/** Each refresh makes several GitHub calls with the user's token. */
+export const refreshRateLimiter = createRateLimiter({
   max: env.RERUN_RATE_LIMIT_MAX,
   windowMs: 60_000,
 });
@@ -80,4 +86,13 @@ export function requireTrustedOrigin(origins: string[]) {
 
     next();
   };
+}
+
+/** `requireTrustedOrigin` for routers that mix reads and writes. */
+export function requireTrustedMutation(req: Request, res: Response, next: NextFunction): void {
+  if (req.method === 'GET' || req.method === 'HEAD') {
+    next();
+    return;
+  }
+  requireTrustedOrigin(getAllowedOrigins())(req, res, next);
 }

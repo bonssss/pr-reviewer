@@ -27,6 +27,7 @@ const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
 export class GitHubService {
   private static cachedPrivateKey: string | null = null;
+  private static cachedInstallUrl: string | null = null;
 
   /**
    * Resolves the GitHub App private key from an environment variable or a file.
@@ -130,6 +131,20 @@ export class GitHubService {
     return [...new Set([path.resolve(configuredPath), ...roots.map((root) => path.resolve(root, configuredPath))])];
   }
 
+  /** Page where a user installs this GitHub App; null when it is not configured. */
+  public static async getInstallUrl(): Promise<string | null> {
+    if (!this.isConfigured()) return null;
+    if (!this.cachedInstallUrl) {
+      const { data } = await this.withRetry(
+        () => this.getAppOctokit().apps.getAuthenticated(),
+        'apps.getAuthenticated'
+      );
+      if (!data) return null;
+      this.cachedInstallUrl = `${data.html_url}/installations/new`;
+    }
+    return this.cachedInstallUrl;
+  }
+
   /** Authenticate Octokit as the GitHub App itself. */
   public static getAppOctokit(): Octokit {
     const privateKey = this.getPrivateKey();
@@ -172,7 +187,12 @@ export class GitHubService {
   }
 
   /** Retries transient GitHub failures with exponential backoff. */
-  private static async withRetry<T>(operation: () => Promise<T>, label: string): Promise<T> {
+  private static async withRetry<T>(
+    operation: () => Promise<T>,
+    label: string,
+    // A failed write may still have been applied. Only 429 proves it was not.
+    isWrite = false
+  ): Promise<T> {
     const maxAttempts = 3;
     let lastError: unknown;
 
@@ -182,7 +202,9 @@ export class GitHubService {
       } catch (error) {
         lastError = error;
         const status = (error as { status?: number }).status;
-        const retryable = status === undefined || RETRYABLE_STATUS.has(status);
+        const retryable = isWrite
+          ? status === 429
+          : status === undefined || RETRYABLE_STATUS.has(status);
 
         if (!retryable || attempt === maxAttempts) {
           throw error;
@@ -269,12 +291,109 @@ export class GitHubService {
       syncedRepos.push(upsertedRepo);
     }
 
+    // Repositories GitHub no longer lists were removed from the installation.
+    if (repositories.length < 1000) {
+      await prisma.repository.updateMany({
+        where: {
+          installationId: installation.id,
+          githubRepoId: { notIn: repositories.map((repo) => BigInt(repo.id)) },
+        },
+        data: { webhookActive: false, installationId: null },
+      });
+    }
+
     logger.info(
       { installationId: installationId.toString(), count: syncedRepos.length },
       'Successfully synced installation repositories'
     );
 
     return { installation, repositories: syncedRepos };
+  }
+
+  /**
+   * Brings one repository's pull requests in line with GitHub: imports open
+   * ones and corrects those that were closed or merged while no webhook was
+   * received. Only records are written; it never starts a review.
+   */
+  public static async syncPullRequests(
+    repo: { id: string; owner: string; name: string },
+    installationId: number | bigint
+  ): Promise<void> {
+    const octokit = this.getInstallationOctokit(installationId);
+    const target = { owner: repo.owner, repo: repo.name };
+    const maxPages = 5;
+    const openIds: bigint[] = [];
+
+    for (let page = 1; page <= maxPages; page += 1) {
+      const { data } = await this.withRetry(
+        () => octokit.pulls.list({ ...target, state: 'open', per_page: 100, page }),
+        'pulls.list'
+      );
+      for (const pr of data) {
+        openIds.push(BigInt(pr.id));
+        await this.savePullRequest(repo.id, pr, 'OPEN');
+      }
+      if (data.length < 100) break;
+    }
+
+    // Recorded as open, but not in GitHub's open list. The rest of an unusually
+    // long backlog is picked up by the next refresh.
+    const outdated = await prisma.pullRequest.findMany({
+      where: { repoId: repo.id, state: 'OPEN', githubPrId: { notIn: openIds } },
+      select: { number: true },
+      orderBy: { number: 'desc' },
+      take: 50,
+    });
+
+    for (const { number } of outdated) {
+      const { data: pr } = await this.withRetry(
+        () => octokit.pulls.get({ ...target, pull_number: number }),
+        'pulls.get'
+      );
+      await this.savePullRequest(
+        repo.id,
+        pr,
+        pr.state === 'open' ? 'OPEN' : pr.merged ? 'MERGED' : 'CLOSED'
+      );
+    }
+  }
+
+  private static async savePullRequest(
+    repoId: string,
+    pr: {
+      id: number;
+      number: number;
+      title: string;
+      html_url: string;
+      diff_url: string;
+      created_at: string;
+      updated_at: string;
+      user: { login: string } | null;
+      base: { ref: string };
+      head: { ref: string; sha: string };
+    },
+    state: 'OPEN' | 'CLOSED' | 'MERGED'
+  ): Promise<void> {
+    const data = {
+      repoId,
+      number: pr.number,
+      title: pr.title,
+      state,
+      baseBranch: pr.base.ref,
+      headBranch: pr.head.ref,
+      headSha: pr.head.sha,
+      // GitHub returns no user for deleted accounts and shows them as "ghost".
+      author: pr.user?.login ?? 'ghost',
+      htmlUrl: pr.html_url,
+      diffUrl: pr.diff_url,
+      // GitHub's own time, so a refresh does not reorder "Recently updated".
+      updatedAt: new Date(pr.updated_at),
+    };
+    await prisma.pullRequest.upsert({
+      where: { githubPrId: BigInt(pr.id) },
+      update: data,
+      create: { ...data, githubPrId: BigInt(pr.id), createdAt: new Date(pr.created_at) },
+    });
   }
 
   public static async getPullRequestDetails(
@@ -411,7 +530,8 @@ export class GitHubService {
           body: params.body,
           ...(params.comments && params.comments.length > 0 ? { comments: params.comments } : {}),
         }),
-      'pulls.createReview'
+      'pulls.createReview',
+      true
     );
 
     return { id: data.id, htmlUrl: data.html_url };
@@ -434,7 +554,8 @@ export class GitHubService {
           issue_number: issueNumber,
           body,
         }),
-      'issues.createComment'
+      'issues.createComment',
+      true
     );
 
     return { id: data.id, htmlUrl: data.html_url };

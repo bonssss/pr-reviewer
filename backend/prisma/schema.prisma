@@ -89,6 +89,11 @@ model UserInstallation {
   id             String   @id @default(uuid())
   userId         String
   installationId String
+  /// When true the user only sees repositories listed in `githubRepoIds`.
+  /// An organisation installation can contain private repositories that a given
+  /// member cannot open on GitHub, so installation access alone is not enough.
+  restricted     Boolean  @default(false)
+  githubRepoIds  BigInt[] @default([])
   createdAt      DateTime @default(now())
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)

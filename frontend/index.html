@@ -1,320 +1,132 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
   <title>AI Pull Request Reviewer - Dashboard</title>
   <link rel="stylesheet" href="./tailwind.css">
   <link rel="stylesheet" href="./styles.css">
 </head>
-<body class="bg-[#090d13] text-gray-200 min-h-screen flex flex-col font-sans antialiased">
-  <!-- Top Navigation Bar -->
-  <header class="border-b border-dark-600 bg-dark-900/90 backdrop-blur sticky top-0 z-40">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-      <div class="flex items-center space-x-3">
-        <div class="h-9 w-9 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-bold text-xl shadow-inner">
-          🤖
-        </div>
-        <div>
-          <span class="font-bold text-lg text-white tracking-tight">AI PR Reviewer</span>
-          <span class="text-xs ml-2 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">v1.0.0</span>
-        </div>
-      </div>
+<body data-state="loading">
+  <a class="skip" href="#main" data-action="skip">Skip to content</a>
 
-      <!-- Navigation Tabs -->
-      <nav class="hidden md:flex space-x-1" id="nav-tabs">
-        <button data-action="switch-tab" data-tab="overview" id="tab-btn-overview" class="tab-btn active px-4 py-2 rounded-md text-sm font-medium transition-colors">
-          Overview
-        </button>
-        <button data-action="switch-tab" data-tab="repositories" id="tab-btn-repositories" class="tab-btn px-4 py-2 rounded-md text-sm font-medium transition-colors">
-          Repositories
-        </button>
-        <button data-action="switch-tab" data-tab="pull-requests" id="tab-btn-pull-requests" class="tab-btn px-4 py-2 rounded-md text-sm font-medium transition-colors">
-          Pull Requests
-        </button>
-      </nav>
-
-      <!-- User Authentication & Action Menu -->
-      <div class="flex items-center space-x-3" id="auth-container">
-        <button data-action="login" id="btn-login" class="flex items-center space-x-2 bg-dark-700 hover:bg-dark-600 text-white text-xs font-medium px-3.5 py-2 rounded-lg border border-dark-600 transition shadow-sm">
-          <svg class="h-4 w-4 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-          <span>Connect GitHub</span>
-        </button>
-        <div id="user-profile" class="hidden flex items-center space-x-2">
-          <img id="user-avatar" class="w-8 h-8 rounded-full border border-dark-600" src="" alt="Avatar">
-          <span id="user-name" class="text-xs font-medium text-gray-300"></span>
-        </div>
-      </div>
-    </div>
-  </header>
-
-  <!-- Main Content Container -->
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-1 w-full">
-    <!-- Authentication gate: the API requires a session for all data. -->
-    <section id="auth-gate" class="hidden rounded-xl border border-dark-600 bg-dark-800 p-10 text-center space-y-4">
-      <h2 class="text-xl font-bold text-white">Sign in to view your dashboard</h2>
-      <p class="text-sm text-gray-400 max-w-xl mx-auto">
-        Connect your GitHub account to see connected repositories, pull requests, and AI review reports.
-        Your session is required to keep every tenant's data private.
-      </p>
-      <p id="auth-error" class="hidden text-xs text-rose-400 max-w-xl mx-auto"></p>
-      <button data-action="login" class="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
-        <span>Connect GitHub</span>
+  <!-- Signed out -->
+  <section id="auth-gate" class="gate" hidden>
+    <div class="gate-text">
+      <p class="brand"><span class="mark" aria-hidden="true"></span>AI PR Reviewer</p>
+      <h1>Know which pull requests are risky before you merge</h1>
+      <p>Every pull request gets a risk score from 0 to 100 and comments on the exact lines that need work, posted to GitHub and collected here.</p>
+      <p id="auth-error" class="gate-error" role="alert" hidden></p>
+      <button data-action="login" class="btn btn-primary btn-large">
+        <svg class="icon-gh" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
+        Connect GitHub
       </button>
-    </section>
-
-    <!-- TAB 1: OVERVIEW -->
-    <section id="view-overview" class="tab-view space-y-8">
-      <!-- KPI Top Row -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        <div class="kpi-card p-5 rounded-xl bg-dark-800 border border-dark-600">
-          <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Total Analyzed PRs</span>
-          <div class="mt-2 flex items-baseline justify-between">
-            <span id="stat-total-prs" class="text-3xl font-extrabold text-white">0</span>
-            <span class="text-xs font-medium text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">Active</span>
-          </div>
-        </div>
-
-        <div class="kpi-card p-5 rounded-xl bg-dark-800 border border-dark-600">
-          <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Average Risk Score</span>
-          <div class="mt-2 flex items-baseline justify-between">
-            <span id="stat-avg-risk" class="text-3xl font-extrabold text-white">0%</span>
-            <span id="stat-risk-badge" class="text-xs font-medium px-2 py-0.5 rounded bg-dark-700 text-gray-300">Low</span>
-          </div>
-        </div>
-
-        <div class="kpi-card p-5 rounded-xl bg-dark-800 border border-dark-600">
-          <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Critical Issues Blocked</span>
-          <div class="mt-2 flex items-baseline justify-between">
-            <span id="stat-critical-issues" class="text-3xl font-extrabold text-rose-400">0</span>
-            <span class="text-xs font-medium text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded">Safety Gate</span>
-          </div>
-        </div>
-
-        <div class="kpi-card p-5 rounded-xl bg-dark-800 border border-dark-600">
-          <span class="text-xs font-semibold uppercase tracking-wider text-gray-400">Connected Repos</span>
-          <div class="mt-2 flex items-baseline justify-between">
-            <span id="stat-total-repos" class="text-3xl font-extrabold text-white">0</span>
-            <button data-action="switch-tab" data-tab="repositories" class="text-xs font-medium text-indigo-400 hover:underline">Manage &rarr;</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Severity Breakdown & Distribution -->
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div class="lg:col-span-1 p-6 rounded-xl bg-dark-800 border border-dark-600 space-y-4">
-          <h3 class="text-base font-semibold text-white flex items-center justify-between">
-            <span>Issue Severity Breakdown</span>
-            <span id="stat-total-issues" class="text-xs font-normal text-gray-400">0 Total Issues</span>
-          </h3>
-
-          <div class="space-y-3">
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <span class="flex items-center space-x-1.5"><span class="h-2 w-2 rounded-full bg-rose-500"></span><span class="text-gray-300">Critical</span></span>
-                <span id="stat-count-critical" class="font-mono text-gray-300 font-semibold">0</span>
-              </div>
-              <div class="w-full bg-dark-700 rounded-full h-1.5 overflow-hidden">
-                <div id="bar-critical" class="bg-rose-500 h-1.5 rounded-full" style="width: 0%"></div>
-              </div>
-            </div>
-
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <span class="flex items-center space-x-1.5"><span class="h-2 w-2 rounded-full bg-amber-500"></span><span class="text-gray-300">High</span></span>
-                <span id="stat-count-high" class="font-mono text-gray-300 font-semibold">0</span>
-              </div>
-              <div class="w-full bg-dark-700 rounded-full h-1.5 overflow-hidden">
-                <div id="bar-high" class="bg-amber-500 h-1.5 rounded-full" style="width: 0%"></div>
-              </div>
-            </div>
-
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <span class="flex items-center space-x-1.5"><span class="h-2 w-2 rounded-full bg-yellow-400"></span><span class="text-gray-300">Medium</span></span>
-                <span id="stat-count-medium" class="font-mono text-gray-300 font-semibold">0</span>
-              </div>
-              <div class="w-full bg-dark-700 rounded-full h-1.5 overflow-hidden">
-                <div id="bar-medium" class="bg-yellow-400 h-1.5 rounded-full" style="width: 0%"></div>
-              </div>
-            </div>
-
-            <div>
-              <div class="flex justify-between text-xs mb-1">
-                <span class="flex items-center space-x-1.5"><span class="h-2 w-2 rounded-full bg-blue-400"></span><span class="text-gray-300">Low / Style</span></span>
-                <span id="stat-count-low" class="font-mono text-gray-300 font-semibold">0</span>
-              </div>
-              <div class="w-full bg-dark-700 rounded-full h-1.5 overflow-hidden">
-                <div id="bar-low" class="bg-blue-400 h-1.5 rounded-full" style="width: 0%"></div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Recent Reviews Timeline -->
-        <div class="lg:col-span-2 p-6 rounded-xl bg-dark-800 border border-dark-600">
-          <div class="flex items-center justify-between mb-4">
-            <h3 class="text-base font-semibold text-white">Recent Pull Request Reviews</h3>
-            <button data-action="refresh-dashboard" class="text-xs text-gray-400 hover:text-white flex items-center space-x-1">
-              <span>↻ Refresh</span>
-            </button>
-          </div>
-
-          <div class="overflow-x-auto">
-            <table class="w-full text-left text-xs">
-              <thead class="text-gray-400 border-b border-dark-600 uppercase tracking-wider">
-                <tr>
-                  <th class="py-2.5 px-3">Pull Request</th>
-                  <th class="py-2.5 px-3">Repository</th>
-                  <th class="py-2.5 px-3">Verdict</th>
-                  <th class="py-2.5 px-3">Risk</th>
-                  <th class="py-2.5 px-3">Issues</th>
-                  <th class="py-2.5 px-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody id="recent-reviews-table" class="divide-y divide-dark-700 text-gray-300">
-                <tr><td colspan="6" class="py-4 text-center text-gray-500">Loading reviews...</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- TAB 2: REPOSITORIES -->
-    <section id="view-repositories" class="tab-view hidden space-y-6">
-      <div class="flex items-center justify-between border-b border-dark-700 pb-4">
-        <div>
-          <h2 class="text-xl font-bold text-white">Connected Repositories</h2>
-          <p class="text-xs text-gray-400 mt-1">Configure automated review rules and custom AI instructions per repository.</p>
-        </div>
-        <div class="flex items-center space-x-2">
-          <a href="https://github.com/apps" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium transition shadow-sm">
-            + Install GitHub App
-          </a>
-        </div>
-      </div>
-
-      <div id="repositories-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-        <!-- Injected via app.js -->
-      </div>
-    </section>
-
-    <!-- TAB 3: PULL REQUESTS -->
-    <section id="view-pull-requests" class="tab-view hidden space-y-6">
-      <div class="flex items-center justify-between border-b border-dark-700 pb-4">
-        <div>
-          <h2 class="text-xl font-bold text-white">Pull Requests Explorer</h2>
-          <p class="text-xs text-gray-400 mt-1">Review sessions, AI reports, and historical findings.</p>
-        </div>
-        <input type="text" id="pr-search-input" placeholder="Search pull requests or author..." class="bg-dark-700 border border-dark-600 rounded-lg px-3 py-1.5 text-xs text-gray-200 placeholder-gray-500 focus:outline-none focus:border-emerald-500 w-64">
-      </div>
-
-      <div class="overflow-x-auto rounded-xl border border-dark-600 bg-dark-800">
-        <table class="w-full text-left text-xs">
-          <thead class="text-gray-400 bg-dark-900/60 border-b border-dark-600 uppercase tracking-wider">
-            <tr>
-              <th class="py-3 px-4">Pull Request</th>
-              <th class="py-3 px-4">Repository</th>
-              <th class="py-3 px-4">Branches</th>
-              <th class="py-3 px-4">Review Status</th>
-              <th class="py-3 px-4">Verdict</th>
-              <th class="py-3 px-4">Risk Score</th>
-              <th class="py-3 px-4 text-right">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="pull-requests-table" class="divide-y divide-dark-700 text-gray-300">
-            <!-- Injected via app.js -->
-          </tbody>
-        </table>
-      </div>
-    </section>
-  </main>
-
-  <!-- MODAL: Full AI Review Report & Inline Comments -->
-  <div id="review-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-dark-800 border border-dark-600 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
-      <!-- Modal Header -->
-      <div class="p-6 border-b border-dark-700 flex items-center justify-between bg-dark-900/50">
-        <div>
-          <div class="flex items-center space-x-2">
-            <span id="modal-pr-number" class="text-emerald-400 font-mono font-bold text-sm">#--</span>
-            <h3 id="modal-pr-title" class="text-lg font-bold text-white">Pull Request Review</h3>
-          </div>
-          <p id="modal-repo-name" class="text-xs text-gray-400 mt-0.5">owner/repository</p>
-        </div>
-        <div class="flex items-center space-x-3">
-          <button id="modal-btn-rerun" data-action="rerun-review" class="px-3 py-1.5 rounded-lg bg-dark-700 hover:bg-dark-600 text-xs font-medium text-white border border-dark-600 transition flex items-center space-x-1">
-            <span>⚡ Request Re-Review</span>
-          </button>
-          <button data-action="close-review" class="text-gray-400 hover:text-white text-xl p-1">&times;</button>
-        </div>
-      </div>
-
-      <!-- Modal Body -->
-      <div class="p-6 overflow-y-auto space-y-6 flex-1 text-xs">
-        <!-- Verdict & Risk Banner -->
-        <div id="modal-verdict-banner" class="p-4 rounded-xl border flex items-center justify-between">
-          <div>
-            <span id="modal-recommendation" class="font-bold text-sm tracking-wide">STATUS</span>
-            <p id="modal-summary" class="text-xs text-gray-300 mt-1"></p>
-          </div>
-          <div class="text-right">
-            <span class="text-xs uppercase text-gray-400 font-semibold">Risk Score</span>
-            <div id="modal-risk-score" class="text-2xl font-black">--</div>
-          </div>
-        </div>
-
-        <!-- Issue Filter Tabs -->
-        <div>
-          <div class="flex items-center justify-between border-b border-dark-700 pb-2 mb-3">
-            <h4 class="font-bold text-sm text-white">Identified Issues (<span id="modal-issues-count">0</span>)</h4>
-            <div class="flex space-x-1" id="severity-filter-btns">
-              <button data-action="filter-issues" data-severity="ALL" class="px-2.5 py-1 rounded bg-dark-700 text-white text-[11px] font-medium">All</button>
-              <button data-action="filter-issues" data-severity="CRITICAL" class="px-2.5 py-1 rounded hover:bg-dark-700 text-rose-400 text-[11px] font-medium">Critical</button>
-              <button data-action="filter-issues" data-severity="HIGH" class="px-2.5 py-1 rounded hover:bg-dark-700 text-amber-400 text-[11px] font-medium">High</button>
-              <button data-action="filter-issues" data-severity="MEDIUM" class="px-2.5 py-1 rounded hover:bg-dark-700 text-yellow-300 text-[11px] font-medium">Medium</button>
-              <button data-action="filter-issues" data-severity="LOW" class="px-2.5 py-1 rounded hover:bg-dark-700 text-blue-300 text-[11px] font-medium">Low</button>
-            </div>
-          </div>
-
-          <div id="modal-issues-container" class="space-y-4">
-            <!-- Injected via app.js -->
-          </div>
-        </div>
-      </div>
+      <p class="gate-note">You only see repositories your GitHub account can access.</p>
     </div>
+    <figure class="slab gate-sample">
+      <figcaption>Example finding</figcaption>
+      <p class="gate-file"><code>src/orders/search.ts</code></p>
+      <div class="code"><div>
+        <div class="line" data-type="ctx"><span>41</span><span></span><code>  if (!term) return [];</code></div>
+        <div class="line" data-type="del"><span>42</span><span>−</span><code>  return orders.findByEmail(term);</code></div>
+        <div class="line" data-type="add" data-target><span>42</span><span>+</span><code>  return db.query("… email = '" + term + "'");</code></div>
+        <div class="line" data-type="ctx"><span>43</span><span></span><code>}</code></div>
+      </div></div>
+      <div class="gate-finding">
+        <span class="severity" data-severity="CRITICAL">Critical</span>
+        <strong>User input is concatenated into a SQL query</strong>
+        <p>A crafted search term can return every customer’s orders. Bind it as a parameter instead.</p>
+      </div>
+    </figure>
+  </section>
+
+  <!-- Signed in -->
+  <div id="shell" class="shell" hidden>
+    <header class="side">
+      <a class="brand" href="#overview"><span class="mark" aria-hidden="true"></span><span>AI PR Reviewer</span></a>
+      <nav id="nav-tabs" aria-label="Main">
+        <a href="#overview" data-tab="overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-10"/></svg>Overview</a>
+        <a href="#pull-requests" data-tab="pull-requests"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.500v7M18 15.500V9a3 3 0 0 0-3-3h-3.500"/></svg>Pull requests</a>
+        <a href="#repositories" data-tab="repositories"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h13v16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM4 17a2 2 0 0 1 2-1.500h13"/></svg>Repositories</a>
+      </nav>
+      <div class="account">
+        <span class="avatar"><img id="user-avatar" alt="" hidden><span id="user-initial" aria-hidden="true"></span></span>
+        <span id="user-name"></span>
+        <button class="icon-btn" data-action="theme" aria-label="Switch between light and dark" title="Light / dark"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+        <button class="icon-btn" data-action="logout" aria-label="Sign out" title="Sign out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5H5v14h5M10 12h10M16 8l4 4-4 4"/></svg></button>
+      </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+      <section id="view-overview" class="view" hidden>
+        <div class="slab hero">
+          <div class="hero-head">
+            <h1 id="hero-title" tabindex="-1">Loading your reviews</h1>
+            <p>Risk of each reviewed pull request, oldest to newest</p>
+          </div>
+          <div id="hero-chart"></div>
+          <dl id="stats" class="stats"></dl>
+        </div>
+        <div class="columns">
+          <div class="stack-y">
+            <section id="blocked" hidden><h2>Needs changes</h2><div id="blocked-list"></div></section>
+            <section><div class="section-head"><h2>Latest reviews</h2><button class="btn btn-quiet" data-action="refresh">Refresh</button></div><div id="recent-list"></div></section>
+          </div>
+          <aside class="stack-y">
+            <section><h2>Findings by severity</h2><div id="severity-panel"></div></section>
+            <section><h2>Verdicts</h2><div id="verdict-panel"></div></section>
+          </aside>
+        </div>
+      </section>
+
+      <section id="view-pull-requests" class="view" hidden>
+        <h1 tabindex="-1">Pull requests</h1>
+        <div class="toolbar">
+          <input type="search" id="pr-search" aria-label="Search pull requests" placeholder="Search title, author or repository">
+          <select id="pr-verdict" aria-label="Verdict">
+            <option value="all">Any verdict</option><option value="changes">Needs changes</option><option value="comment">Comments only</option>
+            <option value="approve">Approve</option><option value="running">Reviewing</option><option value="failed">Review failed</option><option value="none">Not reviewed</option>
+          </select>
+          <select id="pr-repo" aria-label="Repository"><option value="">All repositories</option></select>
+          <select id="pr-sort" aria-label="Sort order"><option value="recent">Recently updated</option><option value="risk">Highest risk</option></select>
+        </div>
+        <p id="pr-count" class="count" role="status"></p>
+        <div id="pr-list"></div>
+      </section>
+
+      <section id="view-repositories" class="view" hidden>
+        <div class="section-head">
+          <div><h1 tabindex="-1">Repositories</h1><p class="lede">Choose what gets reviewed automatically, and the rules each review must enforce.</p></div>
+          <div class="report-actions">
+            <button class="btn" data-action="refresh-repos">Refresh from GitHub</button>
+            <a id="install-link" class="btn btn-primary" data-action="install" target="_blank" rel="noopener noreferrer" hidden>Add repositories</a>
+          </div>
+        </div>
+        <div id="repo-list"></div>
+      </section>
+
+      <section id="view-review" class="view" hidden></section>
+    </main>
   </div>
 
-  <!-- MODAL: Edit Repository Custom Guidelines -->
-  <div id="repo-settings-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-dark-800 border border-dark-600 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between border-b border-dark-700 pb-3">
-        <h3 class="text-base font-bold text-white">Repository Review Settings</h3>
-        <button data-action="close-repo" class="text-gray-400 hover:text-white">&times;</button>
+  <dialog id="repo-dialog" aria-labelledby="repo-dialog-title">
+    <form method="dialog" id="repo-form">
+      <h2 id="repo-dialog-title">Review rules</h2>
+      <p id="repo-dialog-name" class="lede"></p>
+      <label for="repo-prompt">Rules the reviewer must enforce</label>
+      <textarea id="repo-prompt" rows="8" maxlength="8000" placeholder="For example: every SQL query must be parameterised."></textarea>
+      <label class="switch"><input type="checkbox" role="switch" id="repo-auto"><span>Review automatically when a pull request opens or updates</span></label>
+      <p id="repo-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-foot">
+        <button type="button" class="btn" data-action="close-repo">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="repo-save">Save rules</button>
       </div>
+    </form>
+  </dialog>
 
-      <div class="space-y-3 text-xs">
-        <div>
-          <label class="block text-gray-300 font-semibold mb-1">Custom Review Guidelines</label>
-          <p class="text-gray-400 text-[11px] mb-2">Provide instructions that the AI will enforce for every pull request in this repository (e.g. coding standards, security constraints, testing rules).</p>
-          <textarea id="modal-repo-prompt" rows="5" class="w-full bg-dark-900 border border-dark-600 rounded-lg p-3 text-gray-200 focus:outline-none focus:border-emerald-500 font-mono text-xs" placeholder="e.g. Always check for proper SQL injection sanitization and ensure JSDoc comments are present on all exported functions."></textarea>
-        </div>
-
-        <div class="flex items-center justify-between pt-2">
-          <label class="flex items-center space-x-2 cursor-pointer">
-            <input type="checkbox" id="modal-repo-auto-review" class="rounded bg-dark-900 border-dark-600 text-emerald-500 focus:ring-0">
-            <span class="text-gray-300">Enable Automated Review on PR open/update</span>
-          </label>
-        </div>
-      </div>
-
-      <div class="flex justify-end space-x-2 pt-2 border-t border-dark-700">
-        <button data-action="close-repo" class="px-4 py-2 rounded-lg bg-dark-700 text-gray-300 hover:text-white text-xs">Cancel</button>
-        <button data-action="save-repo" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Save Settings</button>
-      </div>
-    </div>
-  </div>
+  <div id="tip" class="tip" hidden></div>
+  <div id="toasts" class="toasts" role="status"></div>
 
   <script type="module" src="./app.js"></script>
 </body>

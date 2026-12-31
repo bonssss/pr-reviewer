@@ -1,702 +1,529 @@
-import { escapeHtml, sanitizeUrl } from './sanitize.js';
+import { sanitizeUrl } from './sanitize.js';
+import { api } from './js/api.js';
+import { filterPullRequests, isRunning, plural } from './js/format.js';
+import * as views from './js/views.js';
 
-// State Management
-let currentTab = 'overview';
-let cachedPRs = [];
-let cachedRepositories = [];
-let currentReviewSession = null;
-let currentActivePrId = null;
-let editingRepoId = null;
-let currentSeverityFilter = 'ALL';
-let isAuthenticated = false;
+const $ = (id) => document.getElementById(id);
+
+const TABS = ['overview', 'pull-requests', 'repositories'];
+const POLL_MS = 6000;
+
+const AUTH_ERROR_MESSAGES = {
+  state: 'Your sign-in link expired or was already used. Connect GitHub again.',
+  missing_code: 'GitHub did not return an authorization code. Try again.',
+  auth_failed: 'GitHub sign-in failed. Check the server logs, then try again.',
+};
+
+const state = {
+  authenticated: false,
+  route: { view: 'overview', id: null },
+  prs: [],
+  repositories: [],
+  session: null,
+  history: [],
+  severity: 'ALL',
+  editingRepoId: null,
+  pollTimer: null,
+  awaitingInstall: false,
+};
 
 // ---------------------------------------------------------------------------
 // Bootstrap
 // ---------------------------------------------------------------------------
 
-function init() {
-  document.addEventListener('click', onDelegatedClick);
-  document.addEventListener('change', onDelegatedChange);
+async function init() {
+  applyTheme(readTheme());
+  bindEvents();
 
-  const searchInput = document.getElementById('pr-search-input');
-  if (searchInput) {
-    searchInput.addEventListener('input', filterPullRequests);
-  }
-
-  void start();
-}
-
-async function start() {
   const authError = consumeAuthError();
-  const authenticated = await checkAuth();
-  if (!authenticated) {
-    showAuthGate(authError);
-    return;
-  }
-
-  await Promise.all([loadDashboardData(), loadRepositories(), loadPullRequests()]);
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', init, { once: true });
-} else {
-  init();
-}
-
-// ---------------------------------------------------------------------------
-// Delegated event handling (no inline handlers, CSP friendly)
-// ---------------------------------------------------------------------------
-
-function onDelegatedClick(event) {
-  const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
-  if (!target) return;
-
-  const action = target.dataset.action;
-  if (action === 'login') {
-    loginWithGitHub();
-    return;
-  }
-
-  if (!isAuthenticated) {
-    showAuthGate();
-    return;
-  }
-
-  switch (action) {
-    case 'switch-tab':
-      switchTab(target.dataset.tab);
-      break;
-    case 'refresh-dashboard':
-      void loadDashboardData();
-      break;
-    case 'open-review':
-      void openReviewModal(target.dataset.sessionId);
-      break;
-    case 'open-repo':
-      openRepoModal(target.dataset.repoId);
-      break;
-    case 'rerun-pr':
-      void triggerReReviewFromPrId(target.dataset.prId);
-      break;
-    case 'rerun-review':
-      void triggerReReview();
-      break;
-    case 'close-review':
-      closeReviewModal();
-      break;
-    case 'close-repo':
-      closeRepoModal();
-      break;
-    case 'filter-issues':
-      filterIssues(target.dataset.severity);
-      break;
-    case 'copy-suggestion':
-      copySnippet(target, target.dataset.suggestion || '');
-      break;
-    case 'save-repo':
-      void saveRepoSettings();
-      break;
-    default:
-      break;
-  }
-}
-
-function onDelegatedChange(event) {
-  const target =
-    event.target instanceof Element ? event.target.closest('[data-action="toggle-auto-review"]') : null;
-  if (!target) return;
-
-  if (!isAuthenticated) {
-    showAuthGate();
-    return;
-  }
-
-  void toggleAutoReview(target.dataset.repoId, target.checked);
-}
-
-// ---------------------------------------------------------------------------
-// Tab Navigation
-// ---------------------------------------------------------------------------
-
-function switchTab(tab) {
-  if (!isAuthenticated) {
-    showAuthGate();
-    return;
-  }
-
-  currentTab = tab;
-  document.querySelectorAll('.tab-btn').forEach((btn) => btn.classList.remove('active'));
-  document.querySelectorAll('.tab-view').forEach((view) => view.classList.add('hidden'));
-
-  const activeBtn = document.getElementById(`tab-btn-${tab}`);
-  const activeView = document.getElementById(`view-${tab}`);
-
-  if (activeBtn) activeBtn.classList.add('active');
-  if (activeView) activeView.classList.remove('hidden');
-
-  if (tab === 'overview') void loadDashboardData();
-  else if (tab === 'repositories') void loadRepositories();
-  else if (tab === 'pull-requests') void loadPullRequests();
-}
-
-// ---------------------------------------------------------------------------
-// Authentication Handling
-// ---------------------------------------------------------------------------
-
-async function checkAuth() {
+  let user;
   try {
-    const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
-    if (!res.ok) return false;
-
-    const data = await res.json();
-    if (!data.user) return false;
-
-    isAuthenticated = true;
-
-    document.getElementById('btn-login')?.classList.add('hidden');
-    const profile = document.getElementById('user-profile');
-    profile?.classList.remove('hidden');
-    profile?.classList.add('flex');
-
-    document.getElementById('user-name').textContent = data.user.username || '';
-
-    const avatarUrl = sanitizeUrl(data.user.avatarUrl);
-    const avatar = document.getElementById('user-avatar');
-    if (avatar && avatarUrl) avatar.src = avatarUrl;
-
-    document.getElementById('auth-gate')?.classList.add('hidden');
-
-    return true;
+    user = await api.me();
   } catch (error) {
-    console.debug('Unauthenticated user session', error);
-    return false;
+    // 401 simply means signed out; anything else is worth explaining.
+    showGate(authError ? AUTH_ERROR_MESSAGES[authError] || AUTH_ERROR_MESSAGES.auth_failed : error.status === 401 ? '' : error.message);
+    return;
   }
+  if (!user) {
+    showGate();
+    return;
+  }
+
+  state.authenticated = true;
+  showUser(user);
+  document.body.dataset.state = 'ready';
+  $('shell').hidden = false;
+  await onRoute();
 }
 
-function showAuthGate(reason) {
-  isAuthenticated = false;
+function bindEvents() {
+  document.addEventListener('click', onClick);
+  document.addEventListener('change', onChange);
+  window.addEventListener('hashchange', () => void onRoute(true));
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    schedulePoll(0);
+    // Back from GitHub's install page: pick up what was added there.
+    if (state.awaitingInstall && state.authenticated) {
+      state.awaitingInstall = false;
+      void refreshRepositories();
+    }
+  });
 
-  document.getElementById('auth-gate')?.classList.remove('hidden');
-  document.querySelectorAll('.tab-view').forEach((view) => view.classList.add('hidden'));
-  document.getElementById('nav-tabs')?.classList.add('hidden');
-  document.getElementById('user-profile')?.classList.add('hidden');
-  document.getElementById('btn-login')?.classList.remove('hidden');
+  $('pr-search').addEventListener('input', renderPullRequests);
+  $('repo-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void saveRepository();
+  });
 
-  const errorEl = document.getElementById('auth-error');
-  if (errorEl) {
-    const message = reason ? AUTH_ERROR_MESSAGES[reason] || AUTH_ERROR_MESSAGES.auth_failed : '';
-    errorEl.textContent = message;
-    errorEl.classList.toggle('hidden', !message);
-  }
+  document.addEventListener('pointerover', (event) => showTip(event.target));
+  document.addEventListener('focusin', (event) => showTip(event.target));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') $('tip').hidden = true;
+  });
 }
 
-const AUTH_ERROR_MESSAGES = {
-  state: 'Your sign-in link expired or was already used. Please connect GitHub again.',
-  missing_code: 'GitHub did not return an authorization code. Please try again.',
-  auth_failed: 'GitHub sign-in failed. Check the server logs and try again.',
+const ACTIONS = {
+  login: () => {
+    window.location.href = '/api/auth/github';
+  },
+  skip: (_target, event) => {
+    // The hash belongs to the router, so move focus by hand.
+    event.preventDefault();
+    $('main').focus();
+  },
+  logout: () => void logout(),
+  theme: () => {
+    const dark = getComputedStyle(document.documentElement).colorScheme.trim() === 'dark'
+      || (!document.documentElement.dataset.theme && matchMedia('(prefers-color-scheme: dark)').matches);
+    applyTheme(dark ? 'light' : 'dark', true);
+  },
+  refresh: (target) => void busy(target, () => loadOverview()),
+  retry: () => void onRoute(),
+  rerun: (target) => void busy(target, () => rerun(target.dataset.prId)),
+  publish: (target) => void busy(target, () => publish(target.dataset.sessionId)),
+  'refresh-repos': (target) => void busy(target, refreshRepositories),
+  install: () => {
+    state.awaitingInstall = true;
+  },
+  copy: (target) => void copy(target),
+  jump: (target) =>
+    $(target.dataset.targetId)?.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+    }),
+  'filter-findings': (target) => {
+    state.severity = target.dataset.severityFilter;
+    renderReport();
+    document.querySelector(`[data-severity-filter="${state.severity}"]`)?.focus();
+  },
+  'open-repo': (target) => openRepository(target.dataset.repoId),
+  'close-repo': () => $('repo-dialog').close(),
 };
 
-/**
- * Reads `?auth_error=...` set by the OAuth callback, then removes it from the
- * address bar so a refresh does not replay a stale message.
- */
+function onClick(event) {
+  const target = event.target instanceof Element ? event.target.closest('[data-action]') : null;
+  if (target && target.type !== 'checkbox') ACTIONS[target.dataset.action]?.(target, event);
+}
+
+function onChange(event) {
+  if (event.target.matches?.('.toolbar select')) renderPullRequests();
+  if (event.target.dataset?.action === 'toggle-auto-review') void toggleAutoReview(event.target);
+}
+
+// ---------------------------------------------------------------------------
+// Routing: #overview, #pull-requests, #repositories, #review/<session id>
+// ---------------------------------------------------------------------------
+
+function parseHash() {
+  const [view, id] = window.location.hash.slice(1).split('/');
+  if (view === 'review' && id) {
+    try {
+      return { view, id: decodeURIComponent(id) };
+    } catch {
+      return { view: 'overview', id: null };
+    }
+  }
+  return { view: TABS.includes(view) ? view : 'overview', id: null };
+}
+
+async function onRoute(moveFocus = false) {
+  if (!state.authenticated) return;
+  state.route = parseHash();
+  $('tip').hidden = true;
+
+  const { view, id } = state.route;
+  document.querySelectorAll('.view').forEach((el) => {
+    el.hidden = el.id !== `view-${view}`;
+  });
+  const tab = view === 'review' ? 'pull-requests' : view;
+  document.querySelectorAll('#nav-tabs a').forEach((link) => {
+    if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+
+  if (moveFocus) window.scrollTo(0, 0);
+  if (view === 'overview') await loadOverview();
+  else if (view === 'pull-requests') await loadPullRequests();
+  else if (view === 'repositories') await loadRepositories();
+  else {
+    state.severity = 'ALL';
+    if (state.session?.id !== id) setHtml('view-review', '<p class="loading">Loading the review…</p>');
+    await loadReport(id);
+  }
+
+  if (moveFocus && state.route.view === view && state.route.id === id) {
+    document.querySelector(`#view-${view} h1`)?.focus({ preventScroll: true });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Session
+// ---------------------------------------------------------------------------
+
+function showUser(user) {
+  $('user-name').textContent = user.username || '';
+  $('user-initial').textContent = (user.username || '?').charAt(0).toUpperCase();
+  const url = sanitizeUrl(user.avatarUrl);
+  if (url) {
+    const avatar = $('user-avatar');
+    avatar.addEventListener('load', () => {
+      avatar.hidden = false;
+    });
+    avatar.src = url;
+  }
+}
+
+function showGate(message = '') {
+  state.authenticated = false;
+  clearTimeout(state.pollTimer);
+  if ($('repo-dialog').open) $('repo-dialog').close();
+  document.body.dataset.state = 'ready';
+  $('shell').hidden = true;
+  $('auth-gate').hidden = false;
+  $('auth-error').textContent = message;
+  $('auth-error').hidden = !message;
+}
+
+/** Reads and clears `?auth_error=` so a refresh does not replay it. */
 function consumeAuthError() {
-  const params = new URLSearchParams(window.location.search);
-  const reason = params.get('auth_error');
+  const url = new URL(window.location.href);
+  const reason = url.searchParams.get('auth_error');
   if (!reason) return null;
-
-  params.delete('auth_error');
-  const query = params.toString();
-  window.history.replaceState(
-    null,
-    '',
-    `${window.location.pathname}${query ? `?${query}` : ''}`
-  );
-
+  url.searchParams.delete('auth_error');
+  window.history.replaceState(null, '', url.pathname + url.search + url.hash);
   return reason;
 }
 
-function loginWithGitHub() {
-  window.location.href = '/api/auth/github';
-}
-
-/** Returns true when the response was a 401 and the auth gate was shown. */
-function handleUnauthorized(res) {
-  if (res.status === 401) {
-    showAuthGate();
-    return true;
-  }
-  return false;
-}
-
-// ---------------------------------------------------------------------------
-// Data Fetching: Overview & Metrics
-// ---------------------------------------------------------------------------
-
-async function loadDashboardData() {
+async function logout() {
   try {
-    const res = await fetch('/api/dashboard/stats', { credentials: 'same-origin' });
-    if (handleUnauthorized(res)) return;
-    if (!res.ok) return;
-
-    const { stats } = await res.json();
-
-    document.getElementById('stat-total-prs').textContent = stats.totalPullRequests;
-    document.getElementById('stat-avg-risk').textContent = `${stats.averageRiskScore}%`;
-    document.getElementById('stat-critical-issues').textContent = stats.criticalIssues;
-    document.getElementById('stat-total-repos').textContent = stats.totalRepositories;
-    document.getElementById('stat-total-issues').textContent = `${stats.totalIssues} Total Issues`;
-
-    // Severity Counts & Bars
-    document.getElementById('stat-count-critical').textContent = stats.criticalIssues;
-    document.getElementById('stat-count-high').textContent = stats.highIssues;
-    document.getElementById('stat-count-medium').textContent = stats.mediumIssues;
-    document.getElementById('stat-count-low').textContent = stats.lowIssues;
-
-    const total = Math.max(stats.totalIssues, 1);
-    document.getElementById('bar-critical').style.width = `${(stats.criticalIssues / total) * 100}%`;
-    document.getElementById('bar-high').style.width = `${(stats.highIssues / total) * 100}%`;
-    document.getElementById('bar-medium').style.width = `${(stats.mediumIssues / total) * 100}%`;
-    document.getElementById('bar-low').style.width = `${(stats.lowIssues / total) * 100}%`;
-
-    // Risk Badge
-    const riskBadge = document.getElementById('stat-risk-badge');
-    if (stats.averageRiskScore >= 70) {
-      riskBadge.textContent = 'High';
-      riskBadge.className = 'text-xs font-medium px-2 py-0.5 rounded bg-rose-500/10 text-rose-400';
-    } else if (stats.averageRiskScore >= 35) {
-      riskBadge.textContent = 'Medium';
-      riskBadge.className = 'text-xs font-medium px-2 py-0.5 rounded bg-amber-500/10 text-amber-400';
-    } else {
-      riskBadge.textContent = 'Low';
-      riskBadge.className = 'text-xs font-medium px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400';
-    }
-
-    // Render Recent Reviews Table
-    const tbody = document.getElementById('recent-reviews-table');
-    if (!stats.recentReviews || stats.recentReviews.length === 0) {
-      tbody.innerHTML =
-        '<tr><td colspan="6" class="py-4 text-center text-gray-500">No review activity recorded yet. Open a PR to trigger analysis.</td></tr>';
-      return;
-    }
-
-    tbody.innerHTML = stats.recentReviews
-      .map((review) => {
-        const verdictBadge = getVerdictBadge(review.recommendation, review.status);
-        const score = review.riskScore || 0;
-        const riskColor =
-          score >= 70 ? 'text-rose-400' : score >= 35 ? 'text-amber-400' : 'text-emerald-400';
-
-        return `
-          <tr class="hover:bg-dark-700/50 transition">
-            <td class="py-3 px-3 font-medium text-white">#${escapeHtml(review.prNumber)} ${escapeHtml(review.prTitle)}</td>
-            <td class="py-3 px-3 font-mono text-gray-400">${escapeHtml(review.repoFullName)}</td>
-            <td class="py-3 px-3">${verdictBadge}</td>
-            <td class="py-3 px-3 font-bold ${riskColor}">${review.riskScore !== null ? `${escapeHtml(review.riskScore)}/100` : '--'}</td>
-            <td class="py-3 px-3">${escapeHtml(review.totalIssues)} ${review.criticalIssues > 0 ? `<span class="text-rose-400 font-bold">(${escapeHtml(review.criticalIssues)} 🚨)</span>` : ''}</td>
-            <td class="py-3 px-3 text-right">
-              <button data-action="open-review" data-session-id="${escapeHtml(review.id)}" class="px-2.5 py-1 rounded bg-dark-700 hover:bg-dark-600 text-gray-200 border border-dark-600 transition">
-                View Report &rarr;
-              </button>
-            </td>
-          </tr>
-        `;
-      })
-      .join('');
+    await api.logout();
   } catch (error) {
-    console.error('Failed to load overview data:', error);
+    toast(error.message, 'error');
+    return;
   }
+  // A full reload drops every cached record from memory.
+  window.location.replace(window.location.pathname);
+}
+
+/** Shared failure path. An expired session always leads back to sign-in. */
+function fail(error, targetId) {
+  if (error.status === 401) showGate('Your session ended. Connect GitHub again to continue.');
+  else if (targetId) setHtml(targetId, views.errorState(error.message));
+  else toast(error.message, 'error');
 }
 
 // ---------------------------------------------------------------------------
-// Data Fetching: Repositories
+// Pages
 // ---------------------------------------------------------------------------
 
-async function loadRepositories() {
-  try {
-    const res = await fetch('/api/repositories', { credentials: 'same-origin' });
-    if (handleUnauthorized(res)) return;
-    if (!res.ok) return;
+async function loadOverview() {
+  const [stats, prs] = await Promise.allSettled([api.stats(), api.pullRequests()]);
 
-    const { repositories } = await res.json();
-    cachedRepositories = repositories;
-
-    const grid = document.getElementById('repositories-grid');
-    if (!repositories || repositories.length === 0) {
-      grid.innerHTML = `
-        <div class="col-span-full p-8 text-center bg-dark-800 border border-dark-600 rounded-xl text-gray-400">
-          <p class="text-sm font-medium">No repositories connected yet.</p>
-          <p class="text-xs mt-1 text-gray-500">Install the GitHub App on your organization or personal account to start automatic PR reviews.</p>
-        </div>
-      `;
-      return;
-    }
-
-    grid.innerHTML = repositories
-      .map((repo) => {
-        const prCount = repo._count?.pullRequests || 0;
-        return `
-          <div class="p-5 rounded-xl bg-dark-800 border border-dark-600 flex flex-col justify-between space-y-4 hover:border-dark-500 transition">
-            <div>
-              <div class="flex items-center justify-between">
-                <span class="text-xs font-mono font-medium text-emerald-400">${repo.isPrivate ? '🔒 Private' : '🌐 Public'}</span>
-                <label class="flex items-center cursor-pointer">
-                  <input type="checkbox" data-action="toggle-auto-review" data-repo-id="${escapeHtml(repo.id)}" ${repo.autoReviewEnabled ? 'checked' : ''} class="rounded bg-dark-900 border-dark-600 text-emerald-500 focus:ring-0">
-                  <span class="ml-1.5 text-[11px] text-gray-400">Auto-Review</span>
-                </label>
-              </div>
-              <h3 class="text-base font-bold text-white mt-1 tracking-tight">${escapeHtml(repo.fullName)}</h3>
-              <p class="text-xs text-gray-400 mt-0.5">Default branch: <span class="font-mono text-gray-300">${escapeHtml(repo.defaultBranch)}</span></p>
-            </div>
-
-            <div class="pt-3 border-t border-dark-700 flex items-center justify-between">
-              <span class="text-xs text-gray-400">${escapeHtml(prCount)} Pull Requests</span>
-              <button data-action="open-repo" data-repo-id="${escapeHtml(repo.id)}" class="px-3 py-1.5 rounded-lg bg-dark-700 hover:bg-dark-600 text-white text-xs font-medium border border-dark-600 transition">
-                ⚙️ Custom Rules
-              </button>
-            </div>
-          </div>
-        `;
-      })
-      .join('');
-  } catch (error) {
-    console.error('Failed to load repositories:', error);
+  if (prs.status === 'fulfilled') {
+    state.prs = prs.value;
+    $('hero-title').textContent = views.headline(state.prs);
+    setHtml('hero-chart', views.riskTimeline(state.prs));
+    const blocked = filterPullRequests(state.prs, { verdict: 'changes', sort: 'risk' }).filter((pr) => pr.state === 'OPEN');
+    $('blocked').hidden = blocked.length === 0;
+    setHtml('blocked-list', views.pullRequestRows(blocked.slice(0, 5), { branches: false }));
+  } else {
+    $('hero-title').textContent = 'Your reviews didn’t load';
+    fail(prs.reason, 'hero-chart');
   }
-}
 
-// ---------------------------------------------------------------------------
-// Data Fetching: Pull Requests
-// ---------------------------------------------------------------------------
+  if (stats.status === 'fulfilled') {
+    setHtml('stats', views.statList(stats.value));
+    setHtml('recent-list', views.recentRows(stats.value.recentReviews));
+    setHtml('severity-panel', views.severityPanel(stats.value));
+    setHtml('verdict-panel', views.verdictPanel(stats.value));
+  } else {
+    fail(stats.reason, 'recent-list');
+  }
+  schedulePoll();
+}
 
 async function loadPullRequests() {
   try {
-    const res = await fetch('/api/dashboard/prs', { credentials: 'same-origin' });
-    if (handleUnauthorized(res)) return;
-    if (!res.ok) return;
-
-    const { pullRequests } = await res.json();
-    cachedPRs = pullRequests;
-    renderPullRequests(cachedPRs);
+    state.prs = await api.pullRequests();
   } catch (error) {
-    console.error('Failed to load pull requests:', error);
-  }
-}
-
-function renderPullRequests(prs) {
-  const tbody = document.getElementById('pull-requests-table');
-  if (!prs || prs.length === 0) {
-    tbody.innerHTML =
-      '<tr><td colspan="7" class="py-6 text-center text-gray-500">No pull requests found.</td></tr>';
+    fail(error, 'pr-list');
     return;
   }
 
-  tbody.innerHTML = prs
-    .map((pr) => {
-      const latestReview = pr.reviewSessions?.[0];
-      const verdict = latestReview
-        ? getVerdictBadge(latestReview.recommendation, latestReview.status)
-        : '<span class="text-gray-500">No review</span>';
-      const score = latestReview?.riskScore || 0;
-      const riskColor =
-        score >= 70 ? 'text-rose-400' : score >= 35 ? 'text-amber-400' : 'text-emerald-400';
-      const htmlUrl = sanitizeUrl(pr.htmlUrl);
+  const select = $('pr-repo');
+  const chosen = select.value;
+  const repos = new Map(state.prs.filter((pr) => pr.repository).map((pr) => [pr.repository.id, pr.repository.fullName]));
+  select.replaceChildren(
+    new Option('All repositories', ''),
+    ...[...repos].sort((a, b) => a[1].localeCompare(b[1])).map(([id, name]) => new Option(name, id))
+  );
+  if (repos.has(chosen)) select.value = chosen;
 
-      const titleInner = `<span>#${escapeHtml(pr.number)} ${escapeHtml(pr.title)}</span>`;
-      const title = htmlUrl
-        ? `<a href="${escapeHtml(htmlUrl)}" target="_blank" rel="noopener noreferrer" class="hover:underline flex items-center space-x-1.5">
-             ${titleInner}
-             <span class="text-gray-500 text-[10px]">↗</span>
-           </a>`
-        : `<span class="flex items-center space-x-1.5">${titleInner}</span>`;
-
-      const action = latestReview
-        ? `<button data-action="open-review" data-session-id="${escapeHtml(latestReview.id)}" class="px-2.5 py-1 rounded bg-dark-700 hover:bg-dark-600 text-gray-200 border border-dark-600 transition">Inspect &rarr;</button>`
-        : `<button data-action="rerun-pr" data-pr-id="${escapeHtml(pr.id)}" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white transition">Review</button>`;
-
-      return `
-        <tr class="hover:bg-dark-700/50 transition">
-          <td class="py-3 px-4 font-semibold text-white">
-            ${title}
-            <div class="text-[11px] text-gray-400 font-normal">by ${escapeHtml(pr.author)}</div>
-          </td>
-          <td class="py-3 px-4 font-mono text-gray-400">${escapeHtml(pr.repository?.fullName || '')}</td>
-          <td class="py-3 px-4 font-mono text-[11px] text-gray-400">${escapeHtml(pr.baseBranch)} &larr; ${escapeHtml(pr.headBranch)}</td>
-          <td class="py-3 px-4">
-            <span class="px-2 py-0.5 rounded text-[11px] font-mono ${latestReview?.status === 'COMPLETED' ? 'bg-emerald-500/10 text-emerald-400' : 'bg-dark-600 text-gray-300'}">
-              ${escapeHtml(latestReview?.status || 'PENDING')}
-            </span>
-          </td>
-          <td class="py-3 px-4">${verdict}</td>
-          <td class="py-3 px-4 font-bold ${riskColor}">
-            ${latestReview?.riskScore !== null && latestReview?.riskScore !== undefined ? `${escapeHtml(latestReview.riskScore)}/100` : '--'}
-          </td>
-          <td class="py-3 px-4 text-right">${action}</td>
-        </tr>
-      `;
-    })
-    .join('');
+  renderPullRequests();
+  schedulePoll();
 }
 
-function filterPullRequests() {
-  const input = document.getElementById('pr-search-input');
-  const query = (input?.value || '').toLowerCase();
-
-  const filtered = cachedPRs.filter((pr) => {
-    const title = (pr.title || '').toLowerCase();
-    const author = (pr.author || '').toLowerCase();
-    const repo = (pr.repository?.fullName || '').toLowerCase();
-    return title.includes(query) || author.includes(query) || repo.includes(query);
+function renderPullRequests() {
+  const shown = filterPullRequests(state.prs, {
+    query: $('pr-search').value,
+    verdict: $('pr-verdict').value,
+    repoId: $('pr-repo').value,
+    sort: $('pr-sort').value,
   });
+  $('pr-count').textContent =
+    shown.length === state.prs.length ? plural(shown.length, 'pull request') : `${shown.length} of ${plural(state.prs.length, 'pull request')}`;
 
-  renderPullRequests(filtered);
+  if (shown.length) setHtml('pr-list', views.pullRequestRows(shown));
+  else if (state.prs.length) setHtml('pr-list', views.emptyState('Nothing matches', 'Try a different search or clear a filter.'));
+  else setHtml('pr-list', views.emptyState('No pull requests yet', 'Open one in a connected repository, or use Refresh from GitHub on the Repositories page.'));
 }
 
-// ---------------------------------------------------------------------------
-// Modal: AI Review Report Details
-// ---------------------------------------------------------------------------
-
-async function openReviewModal(sessionId) {
+async function loadRepositories() {
+  void showInstallLink();
   try {
-    const res = await fetch(`/api/reviews/session/${encodeURIComponent(sessionId)}`, {
-      credentials: 'same-origin',
-    });
-    if (handleUnauthorized(res)) return;
-    if (!res.ok) return;
-
-    const { session } = await res.json();
-    currentReviewSession = session;
-    currentActivePrId = session.prId;
-
-    document.getElementById('modal-pr-number').textContent = `#${session.pullRequest.number}`;
-    document.getElementById('modal-pr-title').textContent = session.pullRequest.title;
-    document.getElementById('modal-repo-name').textContent = session.pullRequest.repository.fullName;
-    document.getElementById('modal-summary').textContent = session.summary || 'No summary generated.';
-    document.getElementById('modal-risk-score').textContent = `${session.riskScore ?? 0}/100`;
-
-    // Verdict Banner Styling
-    const banner = document.getElementById('modal-verdict-banner');
-    const recText = document.getElementById('modal-recommendation');
-    if (session.recommendation === 'APPROVE') {
-      banner.className =
-        'p-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 flex items-center justify-between';
-      recText.textContent = '🟢 RECOMMENDED: APPROVE';
-    } else if (session.recommendation === 'REQUEST_CHANGES') {
-      banner.className =
-        'p-4 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-300 flex items-center justify-between';
-      recText.textContent = '🔴 RECOMMENDED: REQUEST CHANGES';
-    } else {
-      banner.className =
-        'p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-300 flex items-center justify-between';
-      recText.textContent = '🟡 RECOMMENDED: COMMENT & IMPROVE';
-    }
-
-    renderModalIssues(session.comments || []);
-    document.getElementById('review-modal').classList.remove('hidden');
+    state.repositories = await api.repositories();
+    setHtml('repo-list', views.repositoryList(state.repositories));
   } catch (error) {
-    console.error('Failed to open review modal:', error);
+    fail(error, 'repo-list');
   }
 }
 
-function closeReviewModal() {
-  document.getElementById('review-modal').classList.add('hidden');
+async function showInstallLink() {
+  const link = $('install-link');
+  if (link.href) return;
+  const url = sanitizeUrl(await api.installUrl().catch(() => null));
+  if (!url) return;
+  link.href = url;
+  link.hidden = false;
 }
 
-function filterIssues(severity) {
-  currentSeverityFilter = severity;
-  if (!currentReviewSession) return;
-
-  const allComments = currentReviewSession.comments || [];
-  const filtered =
-    severity === 'ALL' ? allComments : allComments.filter((comment) => comment.severity === severity);
-  renderModalIssues(filtered);
+async function loadReport(id) {
+  const isCurrent = () => state.route.view === 'review' && state.route.id === id;
+  try {
+    const session = await api.session(id);
+    // History is a side panel: losing it must not hide the report.
+    const history = await api.history(session.prId).catch(() => []);
+    if (!isCurrent()) return;
+    state.session = session;
+    state.history = history;
+    renderReport();
+    schedulePoll();
+  } catch (error) {
+    if (!isCurrent()) return;
+    state.session = null;
+    fail(error, 'view-review');
+  }
 }
 
-function renderModalIssues(issues) {
-  const container = document.getElementById('modal-issues-container');
-  document.getElementById('modal-issues-count').textContent = issues.length;
+function renderReport() {
+  if (state.session) setHtml('view-review', views.report(state.session, state.history, state.severity));
+}
 
-  if (issues.length === 0) {
-    container.innerHTML =
-      '<div class="p-6 text-center text-gray-500 bg-dark-900/50 rounded-xl">No issues found matching the selected filter.</div>';
+/** While a review is running, refresh the open page until it settles. */
+function schedulePoll(delay = POLL_MS) {
+  clearTimeout(state.pollTimer);
+  const { view, id } = state.route;
+  const running =
+    view === 'review' ? isRunning(state.session) : view !== 'repositories' && state.prs.some((pr) => isRunning(pr.reviewSessions?.[0]));
+  if (!running || document.hidden || !state.authenticated) return;
+
+  state.pollTimer = setTimeout(() => {
+    if (view === 'overview') void loadOverview();
+    else if (view === 'pull-requests') void loadPullRequests();
+    else void loadReport(id);
+  }, delay);
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+async function rerun(prId) {
+  try {
+    const session = await api.rerun(prId);
+    toast('Review started');
+    window.location.hash = `review/${session.id}`;
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function publish(sessionId) {
+  try {
+    const result = await api.publish(sessionId);
+    toast(result.published ? 'Posted to GitHub' : result.reason || 'Nothing was posted', result.published ? 'info' : 'error');
+    if (state.route.id === sessionId) await loadReport(sessionId);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function refreshRepositories() {
+  let failed;
+  try {
+    ({ failed = [] } = await api.refreshRepositories());
+  } catch (error) {
+    fail(error);
     return;
   }
-
-  container.innerHTML = issues
-    .map((issue) => {
-      const severityBadge = getSeverityBadge(issue.severity);
-      const suggestion = issue.suggestion
-        ? `
-            <div class="mt-2 space-y-1">
-              <div class="flex items-center justify-between text-[11px] text-gray-400 font-semibold">
-                <span>Suggested Solution:</span>
-                <button data-action="copy-suggestion" data-suggestion="${escapeHtml(issue.suggestion)}" class="text-emerald-400 hover:text-emerald-300 text-[10px]">
-                  📋 Copy Fix
-                </button>
-              </div>
-              <pre class="text-[11px] text-emerald-300 border border-dark-700"><code>${escapeHtml(issue.suggestion)}</code></pre>
-            </div>
-          `
-        : '';
-
-      return `
-        <div class="p-4 rounded-xl bg-dark-900 border border-dark-600 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center space-x-2">
-              ${severityBadge}
-              <span class="font-bold text-white text-xs">${escapeHtml(issue.title)}</span>
-              <span class="text-[10px] px-1.5 py-0.5 rounded bg-dark-700 text-gray-400 font-mono">${escapeHtml(issue.category)}</span>
-            </div>
-            <span class="text-[11px] font-mono text-gray-400">${escapeHtml(issue.filePath)}:L${escapeHtml(issue.lineNumber)}</span>
-          </div>
-
-          <p class="text-xs text-gray-300 leading-relaxed">${escapeHtml(issue.message)}</p>
-          ${suggestion}
-        </div>
-      `;
-    })
-    .join('');
+  await loadRepositories();
+  if (failed.length) toast(`Couldn’t read pull requests from ${failed.join(', ')}. Try again later.`, 'error');
+  else toast('Repositories and pull requests are up to date');
 }
 
-// ---------------------------------------------------------------------------
-// Actions: Trigger Re-Review
-// ---------------------------------------------------------------------------
-
-async function triggerReReview() {
-  if (!currentActivePrId) return;
-  await triggerReReviewFromPrId(currentActivePrId);
-  closeReviewModal();
-}
-
-async function triggerReReviewFromPrId(prId) {
-  try {
-    const btn = document.getElementById('modal-btn-rerun');
-    if (btn) btn.disabled = true;
-
-    const res = await fetch(`/api/reviews/pr/${encodeURIComponent(prId)}/rerun`, {
-      method: 'POST',
-      credentials: 'same-origin',
-    });
-
-    if (handleUnauthorized(res)) return;
-
-    if (res.ok) {
-      alert('⚡ Re-review requested successfully! Analysis is running in background.');
-      void loadDashboardData();
-      void loadPullRequests();
-    } else {
-      let message = 'Could not request a re-review.';
-      try {
-        const body = await res.json();
-        if (body?.error) message = body.error;
-      } catch {
-        // Ignore non-JSON error bodies.
-      }
-      alert(message);
-    }
-  } catch (error) {
-    console.error('Failed to trigger re-review:', error);
-  } finally {
-    const btn = document.getElementById('modal-btn-rerun');
-    if (btn) btn.disabled = false;
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Modal: Repository Guidelines Editor
-// ---------------------------------------------------------------------------
-
-function openRepoModal(repoId) {
-  editingRepoId = repoId;
-  const repo = cachedRepositories.find((candidate) => candidate.id === repoId);
+function openRepository(repoId) {
+  const repo = state.repositories.find((candidate) => candidate.id === repoId);
   if (!repo) return;
-
-  document.getElementById('modal-repo-prompt').value = repo.customPrompt || '';
-  document.getElementById('modal-repo-auto-review').checked = Boolean(repo.autoReviewEnabled);
-  document.getElementById('repo-settings-modal').classList.remove('hidden');
+  state.editingRepoId = repoId;
+  $('repo-dialog-name').textContent = repo.fullName;
+  $('repo-prompt').value = repo.customPrompt || '';
+  $('repo-auto').checked = Boolean(repo.autoReviewEnabled);
+  $('repo-error').hidden = true;
+  $('repo-dialog').showModal();
 }
 
-function closeRepoModal() {
-  document.getElementById('repo-settings-modal').classList.add('hidden');
-  editingRepoId = null;
-}
-
-async function saveRepoSettings() {
-  if (!editingRepoId) return;
-
-  const prompt = document.getElementById('modal-repo-prompt').value;
-  const autoReview = document.getElementById('modal-repo-auto-review').checked;
-
-  try {
-    const res = await fetch(`/api/repositories/${encodeURIComponent(editingRepoId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ customPrompt: prompt, autoReviewEnabled: autoReview }),
-    });
-
-    if (handleUnauthorized(res)) return;
-
-    if (res.ok) {
-      closeRepoModal();
-      void loadRepositories();
-    } else {
-      alert('Could not update repository settings.');
+async function saveRepository() {
+  await busy($('repo-save'), async () => {
+    try {
+      await api.updateRepository(state.editingRepoId, {
+        customPrompt: $('repo-prompt').value.trim() || null,
+        autoReviewEnabled: $('repo-auto').checked,
+      });
+    } catch (error) {
+      if (error.status === 401) {
+        fail(error);
+        return;
+      }
+      // Keep the dialog open so nothing typed is lost.
+      $('repo-error').textContent = error.message;
+      $('repo-error').hidden = false;
+      return;
     }
-  } catch (error) {
-    console.error('Failed to save repo settings:', error);
-  }
+    $('repo-dialog').close();
+    toast('Rules saved');
+    await loadRepositories();
+  });
 }
 
-async function toggleAutoReview(repoId, enabled) {
+async function toggleAutoReview(input) {
+  const enabled = input.checked;
+  input.disabled = true;
   try {
-    const res = await fetch(`/api/repositories/${encodeURIComponent(repoId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ autoReviewEnabled: enabled }),
-    });
-
-    if (handleUnauthorized(res)) return;
-    void loadRepositories();
+    await api.updateRepository(input.dataset.repoId, { autoReviewEnabled: enabled });
+    const repo = state.repositories.find((candidate) => candidate.id === input.dataset.repoId);
+    if (repo) repo.autoReviewEnabled = enabled;
+    toast(enabled ? 'Automatic reviews on' : 'Automatic reviews off');
   } catch (error) {
-    console.error('Failed to toggle auto-review:', error);
+    input.checked = !enabled;
+    fail(error);
+  } finally {
+    input.disabled = false;
   }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-function getVerdictBadge(recommendation, status) {
-  if (status === 'IN_PROGRESS' || status === 'PENDING') {
-    return '<span class="px-2 py-0.5 rounded text-[10px] font-mono bg-blue-500/10 text-blue-400">ANALYZING</span>';
+async function copy(button) {
+  try {
+    await navigator.clipboard.writeText(button.dataset.copy || '');
+  } catch {
+    toast('Copying was blocked by the browser. Select the code instead.', 'error');
+    return;
   }
-  if (recommendation === 'APPROVE') {
-    return '<span class="px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-500/10 text-emerald-400 font-bold">APPROVED</span>';
-  }
-  if (recommendation === 'REQUEST_CHANGES') {
-    return '<span class="px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/10 text-rose-400 font-bold">CHANGES REQ</span>';
-  }
-  return '<span class="px-2 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-400 font-bold">COMMENT</span>';
-}
-
-function getSeverityBadge(severity) {
-  if (severity === 'CRITICAL')
-    return '<span class="px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-400 font-bold text-[10px]">CRITICAL</span>';
-  if (severity === 'HIGH')
-    return '<span class="px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-400 font-bold text-[10px]">HIGH</span>';
-  if (severity === 'MEDIUM')
-    return '<span class="px-1.5 py-0.5 rounded bg-yellow-400/10 text-yellow-300 font-medium text-[10px]">MEDIUM</span>';
-  return '<span class="px-1.5 py-0.5 rounded bg-blue-400/10 text-blue-300 font-medium text-[10px]">LOW</span>';
-}
-
-function copySnippet(btn, text) {
-  if (!navigator.clipboard?.writeText) return;
-
-  void navigator.clipboard.writeText(text).catch(() => undefined);
-  const oldText = btn.textContent;
-  btn.textContent = '✓ Copied!';
+  const label = button.querySelector('span');
+  label.textContent = 'Copied';
   setTimeout(() => {
-    btn.textContent = oldText;
+    label.textContent = 'Copy';
   }, 1500);
 }
+
+// ---------------------------------------------------------------------------
+// UI helpers
+// ---------------------------------------------------------------------------
+
+const rendered = new Map();
+
+/** Skips identical markup, so polling never steals focus or scroll position. */
+function setHtml(id, html) {
+  if (rendered.get(id) === html) return;
+  rendered.set(id, html);
+  $(id).innerHTML = html;
+}
+
+async function busy(button, task) {
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await task();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function toast(message, kind = 'info') {
+  const el = document.createElement('p');
+  el.textContent = message;
+  el.dataset.kind = kind;
+  $('toasts').append(el);
+  setTimeout(() => el.remove(), kind === 'error' ? 7000 : 3000);
+}
+
+function showTip(node) {
+  const target = node instanceof Element ? node.closest('[data-tip]') : null;
+  const tip = $('tip');
+  if (!target) {
+    tip.hidden = true;
+    return;
+  }
+  const sub = document.createElement('span');
+  sub.textContent = target.dataset.tipSub || '';
+  tip.replaceChildren(target.dataset.tip, sub);
+  tip.hidden = false;
+
+  // Bars grow in with a transform, so measure their layout height, not their rect.
+  const anchor = target.getBoundingClientRect();
+  const top = anchor.bottom - (target.querySelector('i')?.offsetHeight ?? anchor.height);
+  const box = tip.getBoundingClientRect();
+  const left = Math.min(Math.max(8, anchor.left + anchor.width / 2 - box.width / 2), window.innerWidth - box.width - 8);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${Math.max(8, top - box.height - 8)}px`;
+}
+
+function readTheme() {
+  try {
+    return localStorage.getItem('theme');
+  } catch {
+    return null;
+  }
+}
+
+function applyTheme(theme, save = false) {
+  if (theme !== 'light' && theme !== 'dark') return;
+  document.documentElement.dataset.theme = theme;
+  if (!save) return;
+  try {
+    localStorage.setItem('theme', theme);
+  } catch {
+    // Private browsing: the choice lasts for this page only.
+  }
+}
+
+void init();

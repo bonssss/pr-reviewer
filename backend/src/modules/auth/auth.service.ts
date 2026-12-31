@@ -3,10 +3,11 @@ import jwt from 'jsonwebtoken';
 import { env, getOAuthCallbackUrl } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { prisma } from '../../db/prisma.js';
-import { AppError, unauthorized } from '../../utils/errors.js';
+import { AppError, conflict, unauthorized } from '../../utils/errors.js';
 import { decryptSecret, encryptSecret } from '../../utils/crypto.js';
 import { JwtUserPayload } from './auth.types.js';
 import { linkUserToInstallation } from './access.js';
+import { GitHubService } from '../github/github.service.js';
 
 const JWT_ALGORITHM = 'HS256';
 const JWT_ISSUER = 'pr-reviewer';
@@ -168,34 +169,30 @@ export class AuthService {
   }
 
   /**
-   * Determines which installations/repositories the freshly logged-in user can
-   * access. Failures here must never block login; the user simply sees an empty
-   * dashboard until the next login.
+   * Determines which installations and repositories the user can access, from
+   * GitHub's own answer for that user. Runs at login and on demand.
+   *
+   * Failures never block login; `authorized: false` means GitHub rejected the
+   * stored token and the user has to connect again.
    */
   public static async provisionUserAccess(
     userId: string,
     username: string,
     accessToken: string
-  ): Promise<{ linkedInstallations: number; claimedRepositories: number }> {
+  ): Promise<{ authorized: boolean; linkedInstallations: number; claimedRepositories: number }> {
+    let authorized = true;
     let linkedInstallations = 0;
     let claimedRepositories = 0;
 
-    const githubHeaders = {
-      Authorization: `Bearer ${accessToken}`,
-      'User-Agent': 'AI-PR-Reviewer',
-      Accept: 'application/vnd.github+json',
-    };
-
     try {
-      const response = await fetch('https://api.github.com/user/installations?per_page=100', {
-        headers: githubHeaders,
-        signal: AbortSignal.timeout(env.GITHUB_API_TIMEOUT_MS),
-      });
+      const response = await this.githubGet('/user/installations?per_page=100', accessToken);
 
       if (response.ok) {
         const data = (await response.json()) as { installations?: GitHubInstallationSummary[] };
+        const installations = data.installations ?? [];
+        const linkedIds: string[] = [];
 
-        for (const installation of data.installations ?? []) {
+        for (const installation of installations) {
           const installationRow = await prisma.installation.upsert({
             where: { installationId: BigInt(installation.id) },
             update: {
@@ -207,56 +204,100 @@ export class AuthService {
               accountType: installation.account?.type === 'Organization' ? 'ORGANIZATION' : 'USER',
             },
           });
+          linkedIds.push(installationRow.id);
 
-          await linkUserToInstallation(userId, installationRow.id);
-          linkedInstallations += 1;
+          // Makes repositories appear even if their webhook was never received.
+          if (GitHubService.isConfigured() && !installationRow.isSuspended) {
+            await GitHubService.syncInstallationRepositories(installation.id).catch((error) => {
+              logger.warn({ error, installationId: installation.id }, 'Repository sync failed');
+            });
+          }
+
+          const repoIds = await this.listUserRepositoryIds(installation.id, accessToken);
+          if (repoIds) {
+            await linkUserToInstallation(userId, installationRow.id, repoIds);
+            linkedInstallations += 1;
+          }
+        }
+
+        // Access that GitHub no longer reports is withdrawn here too.
+        if (installations.length < 100) {
+          await prisma.userInstallation.deleteMany({
+            where: { userId, installationId: { notIn: linkedIds } },
+          });
         }
       } else {
-        logger.debug(
-          { status: response.status },
-          'Could not list user installations (OAuth app without App installations?)'
-        );
+        authorized = response.status !== 401;
+        logger.warn({ status: response.status }, 'Could not list user installations');
       }
     } catch (error) {
       logger.warn({ error }, 'Failed to provision installations for user');
     }
 
-    // Fallback for organisations the user belongs to (and their own account).
     try {
-      const accountNames = new Set<string>([username]);
-
-      const orgResponse = await fetch('https://api.github.com/user/orgs?per_page=100', {
-        headers: githubHeaders,
-        signal: AbortSignal.timeout(env.GITHUB_API_TIMEOUT_MS),
-      });
-
-      if (orgResponse.ok) {
-        const orgs = (await orgResponse.json()) as Array<{ login?: string }>;
-        for (const org of orgs) {
-          if (org.login) accountNames.add(org.login);
-        }
-      }
-
-      const matchingInstallations = await prisma.installation.findMany({
-        where: { accountName: { in: [...accountNames] } },
-        select: { id: true },
-      });
-
-      for (const installation of matchingInstallations) {
-        await linkUserToInstallation(userId, installation.id);
-        linkedInstallations += 1;
-      }
-
       const claim = await prisma.repository.updateMany({
         where: { owner: username, ownerUserId: null },
         data: { ownerUserId: userId },
       });
       claimedRepositories = claim.count;
     } catch (error) {
-      logger.warn({ error }, 'Failed to provision organisation access for user');
+      logger.warn({ error }, 'Failed to claim repositories for user');
     }
 
-    return { linkedInstallations, claimedRepositories };
+    return { authorized, linkedInstallations, claimedRepositories };
+  }
+
+  /** Re-reads access from GitHub with the stored token (e.g. after installing the app). */
+  public static async refreshUserAccess(userId: string): Promise<void> {
+    const reconnect = 'Your GitHub connection has expired. Sign out, then connect GitHub again.';
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { username: true, accessToken: true },
+    });
+
+    let token: string;
+    try {
+      if (!user?.accessToken) throw new Error('No stored token');
+      token = decryptSecret(user.accessToken);
+    } catch {
+      throw conflict(reconnect);
+    }
+
+    const { authorized } = await this.provisionUserAccess(userId, user.username, token);
+    if (!authorized) throw conflict(reconnect);
+  }
+
+  private static githubGet(path: string, accessToken: string): Promise<globalThis.Response> {
+    return fetch(`https://api.github.com${path}`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'User-Agent': 'AI-PR-Reviewer',
+        Accept: 'application/vnd.github+json',
+      },
+      signal: AbortSignal.timeout(env.GITHUB_API_TIMEOUT_MS),
+    });
+  }
+
+  /** Repository ids this user can open in an installation; null if GitHub fails. */
+  private static async listUserRepositoryIds(
+    installationId: number,
+    accessToken: string
+  ): Promise<bigint[] | null> {
+    const ids: bigint[] = [];
+    for (let page = 1; page <= 10; page += 1) {
+      const response = await this.githubGet(
+        `/user/installations/${installationId}/repositories?per_page=100&page=${page}`,
+        accessToken
+      );
+      if (!response.ok) {
+        logger.warn({ status: response.status, installationId }, 'Could not list user repositories');
+        return null;
+      }
+      const { repositories = [] } = (await response.json()) as { repositories?: Array<{ id: number }> };
+      ids.push(...repositories.map((repo) => BigInt(repo.id)));
+      if (repositories.length < 100) break;
+    }
+    return ids;
   }
 
   public static signToken(payload: JwtUserPayload): string {

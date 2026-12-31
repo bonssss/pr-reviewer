@@ -1,6 +1,8 @@
 import { Response } from 'express';
 import { z } from 'zod';
 import { RepositoryService } from './repository.service.js';
+import { AuthService } from '../auth/auth.service.js';
+import { GitHubService } from '../github/github.service.js';
 import { AuthenticatedRequest } from '../auth/auth.types.js';
 import { logger } from '../../config/logger.js';
 import { parsePagination } from '../../utils/errors.js';
@@ -38,6 +40,18 @@ export class RepositoryController {
       logger.error({ error }, 'Failed to fetch repositories');
       throw error;
     }
+  }
+
+  /** GET /api/repositories/install-url */
+  public static async getInstallUrl(_req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.status(200).json({ url: await GitHubService.getInstallUrl() });
+  }
+
+  /** POST /api/repositories/refresh */
+  public static async refreshAccess(req: AuthenticatedRequest, res: Response): Promise<void> {
+    await AuthService.refreshUserAccess(req.user!.userId);
+    const { failed } = await RepositoryService.syncPullRequests(req.user!.userId);
+    res.status(200).json({ message: 'Repositories and pull requests refreshed', failed });
   }
 
   /** GET /api/repositories/:id */
@@ -84,6 +98,7 @@ export class RepositoryController {
   public static async syncRepositories(req: AuthenticatedRequest, res: Response): Promise<void> {
     try {
       const result = await RepositoryService.syncRepositoriesFromInstallation(
+        req.user!.userId,
         req.params.installationId
       );
 

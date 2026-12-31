@@ -30,6 +30,7 @@ export class ReviewWorker extends EventEmitter {
   private isProcessing = false;
   private isStopping = false;
   private activeJob: Promise<void> | null = null;
+  private sweepTimer: NodeJS.Timeout | null = null;
 
   private constructor() {
     super();
@@ -72,16 +73,54 @@ export class ReviewWorker extends EventEmitter {
     return this.queue.length;
   }
 
-  /** Resets jobs stuck IN_PROGRESS after a crash/restart so they can be retried. */
-  public async recoverStaleSessions(): Promise<number> {
+  /**
+   * Periodically recovers abandoned sessions. Startup recovery alone is not
+   * enough: after a quick restart an interrupted session is not stale yet.
+   */
+  public startSweeping(intervalMs = 60_000): void {
+    if (this.sweepTimer) return;
+    this.sweepTimer = setInterval(() => {
+      this.recoverStaleSessions(intervalMs).catch((error) => {
+        logger.warn({ error }, 'Could not recover abandoned review sessions');
+      });
+    }, intervalMs);
+    this.sweepTimer.unref();
+  }
+
+  /**
+   * Re-queues work the in-memory queue has lost: sessions still PENDING (queued
+   * before a restart, or waiting on a lost retry timer) and sessions stuck
+   * IN_PROGRESS after a crash. Without this the commit would stay "in flight"
+   * and block every later review of it.
+   */
+  public async recoverStaleSessions(pendingOlderThanMs = 0): Promise<number> {
     const cutoff = new Date(Date.now() - env.WORKER_STALE_MS);
 
-    const staleSessions = await prisma.reviewSession.findMany({
+    await prisma.reviewSession.updateMany({
       where: {
         status: 'IN_PROGRESS',
         updatedAt: { lt: cutoff },
-        attempts: { lt: env.WORKER_MAX_ATTEMPTS },
+        attempts: { gte: env.WORKER_MAX_ATTEMPTS },
       },
+      data: {
+        status: 'FAILED',
+        errorMessage: 'Review was interrupted and has no attempts left',
+      },
+    });
+
+    const staleSessions = await prisma.reviewSession.findMany({
+      where: {
+        id: { notIn: [...this.queuedIds] },
+        OR: [
+          {
+            status: 'IN_PROGRESS',
+            updatedAt: { lt: cutoff },
+            attempts: { lt: env.WORKER_MAX_ATTEMPTS },
+          },
+          { status: 'PENDING', updatedAt: { lte: new Date(Date.now() - pendingOlderThanMs) } },
+        ],
+      },
+      orderBy: { createdAt: 'asc' },
       include: {
         pullRequest: {
           include: {
@@ -106,7 +145,7 @@ export class ReviewWorker extends EventEmitter {
 
       if (!installation) {
         await prisma.reviewSession.updateMany({
-          where: { id: session.id, status: 'IN_PROGRESS' },
+          where: { id: session.id, status: { in: ['IN_PROGRESS', 'PENDING'] } },
           data: {
             status: 'FAILED',
             errorMessage: 'Review interrupted and the repository has no GitHub App installation',
@@ -142,6 +181,7 @@ export class ReviewWorker extends EventEmitter {
    */
   public async shutdown(timeoutMs = env.WORKER_SHUTDOWN_TIMEOUT_MS): Promise<void> {
     this.isStopping = true;
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
     this.queue.length = 0;
     this.queuedIds.clear();
 
@@ -220,7 +260,7 @@ export class ReviewWorker extends EventEmitter {
       const claimed = await prisma.reviewSession.updateMany({
         where: {
           id: job.reviewSessionId,
-          status: { in: ['PENDING', 'FAILED', 'IN_PROGRESS'] },
+          status: { in: ['PENDING', 'FAILED'] },
         },
         data: { status: 'IN_PROGRESS', attempts: { increment: 1 }, errorMessage: null },
       });

@@ -5,12 +5,25 @@ import {
   requireInstallationAccess,
   requireRepositoryAccess,
 } from '../auth/auth.middleware.js';
+import { refreshRateLimiter, requireTrustedMutation } from '../../config/rate-limit.js';
 import { asyncHandler } from '../../utils/errors.js';
 
 export const repositoryRouter = Router();
 
 // Every repository endpoint is tenant scoped: no session, no data.
+repositoryRouter.use(requireTrustedMutation);
 repositoryRouter.use(authenticateToken);
+
+repositoryRouter.get(
+  '/install-url',
+  asyncHandler(async (req, res) => RepositoryController.getInstallUrl(req, res))
+);
+
+repositoryRouter.post(
+  '/refresh',
+  refreshRateLimiter,
+  asyncHandler(async (req, res) => RepositoryController.refreshAccess(req, res))
+);
 
 repositoryRouter.get(
   '/',
