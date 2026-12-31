@@ -1,6 +1,14 @@
 import { Response } from 'express';
 import { isPrismaError } from '../utils/errors.js';
-import { RequestWithRawBody, githubInstallationPayloadSchema, githubPullRequestPayloadSchema } from './webhook.types.js';
+import {
+  GitHubPullRequest,
+  GitHubPullRequestPayload,
+  RequestWithRawBody,
+  githubInstallationPayloadSchema,
+  githubIssueCommentPayloadSchema,
+  githubPullRequestPayloadSchema,
+  githubPullRequestSchema,
+} from './webhook.types.js';
 import { WebhookVerifier } from './webhook.verifier.js';
 import { logger } from '../config/logger.js';
 import { env } from '../config/env.js';
@@ -9,6 +17,11 @@ import { ReviewWorker } from '../workers/review.worker.js';
 import { GitHubService } from '../modules/github/github.service.js';
 
 const SUPPORTED_PR_ACTIONS = new Set(['opened', 'synchronize', 'reopened', 'ready_for_review', 'closed']);
+
+/** True when the first line of a comment is exactly `/review`. */
+export function isReviewCommand(body: string | null | undefined): boolean {
+  return /^\s*\/review[ \t]*(?:\r?\n|$)/i.test(body ?? '');
+}
 
 /** A webhook outcome, buffered so the delivery ledger is finalised first. */
 interface WebhookResult {
@@ -125,6 +138,9 @@ export class WebhookHandler {
       case 'pull_request':
         return this.handlePullRequestEvent(rawBody);
 
+      case 'issue_comment':
+        return this.handleCommentEvent(rawBody);
+
       default:
         return { status: 200, body: { message: `Event '${event}' acknowledged` } };
     }
@@ -235,6 +251,142 @@ export class WebhookHandler {
 
     logger.info({ action, prNumber: pr.number, repo: repo.full_name }, 'Processing pull_request webhook');
 
+    const saved = await this.savePullRequest(payload, pr);
+    if (!saved) {
+      return { status: 200, body: { message: 'Installation is suspended. Skipping review.' } };
+    }
+    const { dbRepo, dbPr } = saved;
+
+    if (action === 'closed') {
+      return { status: 200, body: { message: 'Pull request closed; review not required.' } };
+    }
+
+    // 3. Respect repository-level automation switches.
+    if (!env.ENABLE_AUTO_REVIEW || !dbRepo.autoReviewEnabled || !dbRepo.webhookActive) {
+      logger.info({ repo: repo.full_name, pr: pr.number }, 'Auto review disabled for this repository');
+      return { status: 200, body: { message: 'Auto review is disabled for this repository.' } };
+    }
+
+    // Drafts are reviewed once they are marked ready. Until then a review can
+    // still be started from the dashboard.
+    if (pr.draft) {
+      return { status: 200, body: { message: 'Draft pull request; review waits until it is ready.' } };
+    }
+
+    // 4. Without an installation we cannot authenticate against GitHub.
+    if (!installation?.id) {
+      logger.warn({ repo: repo.full_name, pr: pr.number }, 'PR webhook missing installation context');
+      return {
+        status: 200,
+        body: { message: 'No GitHub App installation attached. Skipping review.' },
+      };
+    }
+
+    // 5. Deduplicate: never run two reviews for the same commit.
+    const running = await this.findRunningReview(dbPr.id, pr);
+    if (running) return running;
+
+    if (action !== 'reopened') {
+      const alreadyReviewed = await prisma.reviewSession.findFirst({
+        where: { prId: dbPr.id, commitSha: pr.head.sha, status: 'COMPLETED' },
+        select: { id: true },
+      });
+
+      if (alreadyReviewed) {
+        logger.info(
+          { reviewSessionId: alreadyReviewed.id, prNumber: pr.number },
+          'Commit already reviewed; skipping duplicate review'
+        );
+        return {
+          status: 200,
+          body: {
+            message: 'Commit already reviewed',
+            reviewSessionId: alreadyReviewed.id,
+            prNumber: pr.number,
+            commitSha: pr.head.sha,
+          },
+        };
+      }
+    }
+
+    // 6. Create the session and enqueue background processing.
+    return this.startReview(dbPr.id, repo.full_name, pr, installation.id);
+  }
+
+  /** `/review` in a pull request comment starts a review of the latest commit. */
+  private static async handleCommentEvent(rawBody: unknown): Promise<WebhookResult> {
+    const parsed = githubIssueCommentPayloadSchema.safeParse(rawBody);
+
+    if (!parsed.success) {
+      logger.warn({ issues: parsed.error.issues }, 'Invalid issue_comment webhook payload');
+      return { status: 400, body: { error: 'BAD_REQUEST', message: 'Malformed issue_comment payload' } };
+    }
+
+    const { action, issue, comment, repository: repo, installation } = parsed.data;
+    const author = comment.user;
+
+    if (
+      action !== 'created' ||
+      !issue.pull_request ||
+      !author ||
+      author.type === 'Bot' ||
+      !isReviewCommand(comment.body)
+    ) {
+      return { status: 200, body: { message: 'Comment is not a review command' } };
+    }
+    if (!installation?.id) {
+      return { status: 200, body: { message: 'No GitHub App installation attached. Skipping review.' } };
+    }
+
+    const installationId = installation.id;
+    const answer = async (reaction: 'eyes' | 'confused', result: WebhookResult) => {
+      await GitHubService.reactToComment(repo.owner.login, repo.name, comment.id, installationId, reaction);
+      return result;
+    };
+    const refuse = (message: string) => {
+      logger.info({ repo: repo.full_name, pr: issue.number, author: author.login, message }, 'Refused /review');
+      return answer('confused', { status: 200, body: { message } });
+    };
+
+    // Anyone can comment on a public repository, but every review costs quota.
+    if (!(await GitHubService.canWrite(repo.owner.login, repo.name, author.login, installationId))) {
+      return refuse('Only people with write access can start a review.');
+    }
+    if (!env.ENABLE_AUTO_REVIEW) {
+      return refuse('Automated reviews are disabled on this server.');
+    }
+
+    // The event describes the comment, not the commit, so ask for the latest.
+    const details = await GitHubService.getPullRequestDetails(
+      repo.owner.login,
+      repo.name,
+      issue.number,
+      installationId
+    );
+    const pr = githubPullRequestSchema.parse({ ...details, user: details.user ?? { login: 'ghost', id: 0 } });
+
+    const saved = await this.savePullRequest({ repository: repo, installation }, pr);
+    if (!saved) {
+      return { status: 200, body: { message: 'Installation is suspended. Skipping review.' } };
+    }
+    if (pr.state !== 'open') {
+      return refuse('The pull request is closed.');
+    }
+
+    // Asking is explicit, so drafts, reviewed commits and repositories without
+    // automatic reviews are all fine. Only a running review is not repeated.
+    return answer(
+      'eyes',
+      (await this.findRunningReview(saved.dbPr.id, pr)) ??
+        (await this.startReview(saved.dbPr.id, repo.full_name, pr, installationId))
+    );
+  }
+
+  /** Records the installation, repository and pull request; null when suspended. */
+  private static async savePullRequest(
+    { repository: repo, installation }: Pick<GitHubPullRequestPayload, 'repository' | 'installation'>,
+    pr: GitHubPullRequest
+  ) {
     // 1. Upsert installation + repository tenant records.
     let dbInstallationId: string | undefined;
 
@@ -254,7 +406,7 @@ export class WebhookHandler {
       dbInstallationId = installationRow.id;
 
       if (installationRow.isSuspended) {
-        return { status: 200, body: { message: 'Installation is suspended. Skipping review.' } };
+        return null;
       }
     }
 
@@ -314,34 +466,12 @@ export class WebhookHandler {
       },
     });
 
-    if (action === 'closed') {
-      return { status: 200, body: { message: 'Pull request closed; review not required.' } };
-    }
+    return { dbRepo, dbPr };
+  }
 
-    // 3. Respect repository-level automation switches.
-    if (!env.ENABLE_AUTO_REVIEW || !dbRepo.autoReviewEnabled || !dbRepo.webhookActive) {
-      logger.info({ repo: repo.full_name, pr: pr.number }, 'Auto review disabled for this repository');
-      return { status: 200, body: { message: 'Auto review is disabled for this repository.' } };
-    }
-
-    // Drafts are reviewed once they are marked ready. Until then a review can
-    // still be started from the dashboard.
-    if (pr.draft) {
-      return { status: 200, body: { message: 'Draft pull request; review waits until it is ready.' } };
-    }
-
-    // 4. Without an installation we cannot authenticate against GitHub.
-    if (!installation?.id) {
-      logger.warn({ repo: repo.full_name, pr: pr.number }, 'PR webhook missing installation context');
-      return {
-        status: 200,
-        body: { message: 'No GitHub App installation attached. Skipping review.' },
-      };
-    }
-
-    // 5. Deduplicate: never run two reviews for the same commit.
+  private static async findRunningReview(prId: string, pr: GitHubPullRequest): Promise<WebhookResult | null> {
     const inFlight = await prisma.reviewSession.findFirst({
-      where: { prId: dbPr.id, commitSha: pr.head.sha, status: { in: ['PENDING', 'IN_PROGRESS'] } },
+      where: { prId, commitSha: pr.head.sha, status: { in: ['PENDING', 'IN_PROGRESS'] } },
       select: { id: true },
     });
 
@@ -361,40 +491,25 @@ export class WebhookHandler {
       };
     }
 
-    if (action !== 'reopened') {
-      const alreadyReviewed = await prisma.reviewSession.findFirst({
-        where: { prId: dbPr.id, commitSha: pr.head.sha, status: 'COMPLETED' },
-        select: { id: true },
-      });
+    return null;
+  }
 
-      if (alreadyReviewed) {
-        logger.info(
-          { reviewSessionId: alreadyReviewed.id, prNumber: pr.number },
-          'Commit already reviewed; skipping duplicate review'
-        );
-        return {
-          status: 200,
-          body: {
-            message: 'Commit already reviewed',
-            reviewSessionId: alreadyReviewed.id,
-            prNumber: pr.number,
-            commitSha: pr.head.sha,
-          },
-        };
-      }
-    }
-
-    // 6. Create the session and enqueue background processing.
+  private static async startReview(
+    prId: string,
+    repoFullName: string,
+    pr: GitHubPullRequest,
+    installationId: number
+  ): Promise<WebhookResult> {
     const reviewSession = await prisma.reviewSession.create({
-      data: { prId: dbPr.id, commitSha: pr.head.sha, status: 'PENDING' },
+      data: { prId, commitSha: pr.head.sha, status: 'PENDING' },
     });
 
     ReviewWorker.getInstance().enqueue({
       reviewSessionId: reviewSession.id,
-      repoFullName: repo.full_name,
+      repoFullName,
       pullNumber: pr.number,
       commitSha: pr.head.sha,
-      installationId: BigInt(installation.id),
+      installationId: BigInt(installationId),
     });
 
     return {

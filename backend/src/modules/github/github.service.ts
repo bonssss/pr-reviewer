@@ -672,4 +672,41 @@ export class GitHubService {
 
     return { id: data.id, htmlUrl: data.html_url };
   }
+
+  /** Whether someone may push to the repository (GitHub reports maintain as write). */
+  public static async canWrite(
+    owner: string,
+    repo: string,
+    username: string,
+    installationId: number | bigint
+  ): Promise<boolean> {
+    const octokit = this.getInstallationOctokit(installationId);
+    try {
+      const { data } = await this.withRetry(
+        () => octokit.repos.getCollaboratorPermissionLevel({ owner, repo, username }),
+        'repos.getCollaboratorPermissionLevel'
+      );
+      return data.permission === 'admin' || data.permission === 'write';
+    } catch (error) {
+      if ((error as { status?: number }).status === 404) return false;
+      throw error;
+    }
+  }
+
+  /** Best effort: a missing reaction must not stop a review. */
+  public static async reactToComment(
+    owner: string,
+    repo: string,
+    commentId: number,
+    installationId: number | bigint,
+    content: 'eyes' | 'confused'
+  ): Promise<void> {
+    try {
+      await this.getInstallationOctokit(installationId).reactions.createForIssueComment({
+        owner, repo, comment_id: commentId, content,
+      });
+    } catch (error) {
+      logger.warn({ error, repo: `${owner}/${repo}`, commentId }, 'Could not react to a comment');
+    }
+  }
 }

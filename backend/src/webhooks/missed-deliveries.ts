@@ -8,7 +8,7 @@ import { GitHubService, WebhookDeliverySummary } from '../modules/github/github.
  * lost. Once awake we ask GitHub to send recent failures again. Deliveries keep
  * their id, so the idempotency ledger ignores any that did get through.
  */
-const EVENTS = new Set(['pull_request', 'installation', 'installation_repositories']);
+const EVENTS = new Set(['pull_request', 'issue_comment', 'installation', 'installation_repositories']);
 /** Older events may describe a pull request that has moved on since. */
 const WINDOW_MS = 30 * 60_000;
 /** GitHub may still be waiting for our answer to anything newer. */

@@ -13,9 +13,9 @@ const delivery = (id: number, secondsAgo: number, extra: Partial<WebhookDelivery
 });
 
 describe('Webhooks missed while the host was asleep', () => {
-  it('asks again for failed pull request and installation events, oldest first', () => {
-    const list = [delivery(3, 40), delivery(2, 60, { event: 'installation' }), delivery(1, 90, { status_code: 0 })];
-    expect(selectMissedDeliveries(list, NOW)).toEqual(['1', '2', '3']);
+  it('asks again for failed pull request, comment and installation events, oldest first', () => {
+    const list = [delivery(4, 20, { event: 'issue_comment' }), delivery(3, 40), delivery(2, 60, { event: 'installation' }), delivery(1, 90, { status_code: 0 })];
+    expect(selectMissedDeliveries(list, NOW)).toEqual(['1', '2', '3', '4']);
   });
 
   it('leaves alone what succeeded, is still running, is old, or does not matter', () => {

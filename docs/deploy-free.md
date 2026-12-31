@@ -50,7 +50,10 @@ In the App's settings on GitHub:
    Keep the `localhost` one if you still develop locally.
 2. **Webhook URL**: `https://<your service>.onrender.com/api/webhooks/github`.
    Use the Render address, not the Vercel one.
-3. Stop the smee.io relay. Your local copy no longer receives events after this.
+3. **Permissions & events**: set **Issues** to read and write and subscribe to
+   **Issue comment**, so that the `/review` command works. If the App is already
+   installed, accept the new permission in the email or the installation settings.
+4. Stop the smee.io relay. Your local copy no longer receives events after this.
 
 ## 4. Check it
 
