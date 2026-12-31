@@ -204,6 +204,13 @@ Errors use a consistent shape:
 
 ---
 
+## Deploy for free
+
+[docs/deploy-free.md](docs/deploy-free.md) puts the pages on Vercel and the API
+and database on Render, using `vercel.json` and `render.yaml`.
+
+---
+
 ## Database
 
 - Development / CI / tests use `prisma db push`.

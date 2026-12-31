@@ -23,6 +23,15 @@ export interface GitHubPullRequestComment {
   body: string;
 }
 
+/** The part of GitHub's delivery log needed to spot failures. */
+export interface WebhookDeliverySummary {
+  id: number;
+  guid: string;
+  delivered_at: string;
+  status_code: number;
+  event: string;
+}
+
 const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504]);
 
 export class GitHubService {
@@ -149,6 +158,24 @@ export class GitHubService {
       this.cachedApp = { slug: data.slug, htmlUrl: data.html_url };
     }
     return this.cachedApp;
+  }
+
+  /** The latest webhook deliveries GitHub attempted for this App. */
+  public static async listWebhookDeliveries(): Promise<WebhookDeliverySummary[]> {
+    const { data } = await this.withRetry(
+      () => this.getAppOctokit().apps.listWebhookDeliveries({ per_page: 100 }),
+      'apps.listWebhookDeliveries'
+    );
+    return data;
+  }
+
+  /** Asks GitHub to send one delivery again, with its original id. */
+  public static async redeliverWebhook(deliveryId: number): Promise<void> {
+    await this.withRetry(
+      () => this.getAppOctokit().apps.redeliverWebhookDelivery({ delivery_id: deliveryId }),
+      'apps.redeliverWebhookDelivery',
+      true
+    );
   }
 
   /** Authenticate Octokit as the GitHub App itself. */
