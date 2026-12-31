@@ -5,7 +5,8 @@
   "main": "dist/server.js",
   "type": "commonjs",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "concurrently -n api,github \"npm run dev:api\" \"npm run webhook:proxy\"",
+    "dev:api": "tsx watch src/server.ts",
     "webhook:proxy": "smee -u https://smee.io/NeF6HnYu3YIaui00 -t http://localhost:3000/api/webhooks/github",
     "build": "tsc",
     "start": "node dist/server.js",
