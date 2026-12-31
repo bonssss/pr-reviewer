@@ -136,7 +136,7 @@
         </div>
         <div class="columns">
           <div class="stack-y">
-            <section id="blocked" hidden><h2>Needs changes</h2><div id="blocked-list"></div></section>
+            <section id="blocked" hidden><div class="section-head"><h2>Needs changes</h2><a id="blocked-all" class="btn btn-quiet" href="#pull-requests?verdict=changes&amp;state=open&amp;sort=risk" hidden>See all</a></div><div id="blocked-list"></div></section>
             <section><div class="section-head"><h2>Latest reviews</h2><button class="btn btn-quiet" data-action="refresh">Refresh</button></div><div id="recent-list"></div></section>
           </div>
           <aside class="stack-y">
@@ -151,14 +151,16 @@
         <div class="toolbar">
           <input type="search" id="pr-search" aria-label="Search pull requests" placeholder="Search title, author or repository">
           <select id="pr-verdict" aria-label="Verdict">
-            <option value="all">Any verdict</option><option value="changes">Needs changes</option><option value="comment">Comments only</option>
+            <option value="">Any verdict</option><option value="changes">Needs changes</option><option value="comment">Comments only</option>
             <option value="approve">Approve</option><option value="running">Reviewing</option><option value="failed">Review failed</option><option value="none">Not reviewed</option>
           </select>
+          <select id="pr-state" aria-label="State"><option value="">Any state</option><option value="open">Open</option><option value="merged">Merged</option><option value="closed">Closed</option></select>
           <select id="pr-repo" aria-label="Repository"><option value="">All repositories</option></select>
-          <select id="pr-sort" aria-label="Sort order"><option value="recent">Recently updated</option><option value="risk">Highest risk</option></select>
+          <select id="pr-sort" aria-label="Sort order"><option value="">Recently updated</option><option value="risk">Highest risk</option></select>
         </div>
         <p id="pr-count" class="count" role="status"></p>
         <div id="pr-list"></div>
+        <div id="pr-pager"></div>
       </section>
 
       <section id="view-repositories" class="view" hidden>
@@ -169,7 +171,9 @@
             <a id="install-link" class="btn btn-primary" data-action="install" target="_blank" rel="noopener noreferrer" hidden>Add repositories</a>
           </div>
         </div>
+        <div id="repo-toolbar" class="toolbar" hidden><input type="search" id="repo-search" aria-label="Search repositories" placeholder="Search repositories"></div>
         <div id="repo-list"></div>
+        <div id="repo-pager"></div>
       </section>
 
       <section id="view-review" class="view" hidden></section>

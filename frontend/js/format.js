@@ -118,18 +118,36 @@ export function countBySeverity(comments) {
   return counts;
 }
 
-export function filterPullRequests(prs, { query = '', verdict = 'all', repoId = '', sort = 'recent' } = {}) {
-  const needle = query.trim().toLowerCase();
-  const result = prs.filter((pr) => {
-    const haystack = `#${pr.number} ${pr.title} ${pr.author} ${pr.repository?.fullName ?? ''}`.toLowerCase();
-    return (
-      haystack.includes(needle) &&
-      (verdict === 'all' || verdictOf(pr.reviewSessions?.[0]).id === verdict) &&
-      (!repoId || pr.repository?.id === repoId)
-    );
+/** Filters and page of a list, kept in the address so Back and links work. */
+const LIST_KEYS = ['q', 'verdict', 'state', 'repo', 'sort'];
+
+export function parseList(search = '') {
+  const params = new URLSearchParams(search);
+  const page = Number.parseInt(params.get('page') ?? '1', 10);
+  return {
+    ...Object.fromEntries(LIST_KEYS.map((key) => [key, params.get(key) ?? ''])),
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+  };
+}
+
+/** The address of a list. Empty filters and page 1 are left out. */
+export function listHash(view, list = {}) {
+  const params = new URLSearchParams();
+  for (const key of LIST_KEYS) if (list[key]) params.set(key, list[key]);
+  if (list.page > 1) params.set('page', list.page);
+  const search = params.toString();
+  return `#${view}${search ? `?${search}` : ''}`;
+}
+
+export const isFiltered = (list) => ['q', 'verdict', 'state', 'repo'].some((key) => list[key]);
+
+/** Page numbers to offer: first, last and the current neighbourhood; null is a gap. */
+export function pageNumbers(page, pages) {
+  const wanted = [1, page - 1, page, page + 1, pages].filter((n) => n >= 1 && n <= pages);
+  const numbers = [...new Set(wanted)].sort((a, b) => a - b);
+  return numbers.flatMap((n, i) => {
+    const skipped = i ? n - numbers[i - 1] - 1 : 0;
+    // A gap of one page is shorter to show than to hide.
+    return skipped === 0 ? [n] : skipped === 1 ? [n - 1, n] : [null, n];
   });
-  if (sort === 'risk') {
-    result.sort((a, b) => (b.reviewSessions?.[0]?.riskScore ?? -1) - (a.reviewSessions?.[0]?.riskScore ?? -1));
-  }
-  return result;
 }

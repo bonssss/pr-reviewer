@@ -9,6 +9,8 @@ import {
   countBySeverity,
   groupByFile,
   isRunning,
+  listHash,
+  pageNumbers,
   parseHunk,
   plural,
   relativeTime,
@@ -46,43 +48,60 @@ const riskMeter = (score) => {
 export const emptyState = (title, text) =>
   `<div class="empty"><strong>${e(title)}</strong><p>${e(text)}</p></div>`;
 
+export const noMatches = () =>
+  `<div class="empty"><strong>Nothing matches</strong><p>Try a different search, or clear the filters.</p>
+   <button class="btn" data-action="clear-filters">Clear filters</button></div>`;
+
 export const errorState = (message) =>
   `<div class="empty" role="alert"><strong>This didn’t load</strong><p>${e(message)}</p>
    <button class="btn" data-action="retry">Try again</button></div>`;
 
 /* ---- Overview ------------------------------------------------------------ */
 
-export function headline(prs) {
-  if (prs.length === 0) return 'Waiting for your first pull request';
-  const blocked = prs.filter((pr) => pr.state === 'OPEN' && verdictOf(pr.reviewSessions?.[0]).id === 'changes');
-  if (blocked.length === 0) return 'No open pull request needs changes';
-  return `${plural(blocked.length, 'open pull request')} ${blocked.length === 1 ? 'needs' : 'need'} changes`;
+export function headline(totalPullRequests, blocked) {
+  if (!totalPullRequests) return 'Waiting for your first pull request';
+  if (!blocked) return 'No open pull request needs changes';
+  return `${plural(blocked, 'open pull request')} ${blocked === 1 ? 'needs' : 'need'} changes`;
 }
 
 /** What the reviewer is doing right now, and whether it runs by itself. */
-export function statusChips(prs, repositories) {
-  const running = prs.filter((pr) => isRunning(pr.reviewSessions?.[0]));
-  const chips = running
-    .slice(0, 3)
-    .map((pr) => `<a href="#review/${e(pr.reviewSessions[0].id)}" data-state="running">Reviewing #${e(pr.number)} now</a>`);
-  if (repositories?.length) {
-    const on = repositories.filter((repo) => repo.autoReviewEnabled).length;
+export function statusChips(running, repositories, autoReviewOn) {
+  const chips = running.pullRequests.map(
+    (pr) => `<a href="#review/${e(pr.reviewSessions[0].id)}" data-state="running">Reviewing #${e(pr.number)} now</a>`
+  );
+  const more = running.total - chips.length;
+  if (more > 0) chips.push(`<a href="${listHash('pull-requests', { verdict: 'running' })}" data-state="running">${e(more)} more in progress</a>`);
+  if (repositories) {
     chips.push(
-      `<a href="#repositories" data-state="${on ? 'on' : 'off'}">${on ? `Automatic reviews on in ${on} of ${plural(repositories.length, 'repository', 'repositories')}` : 'Automatic reviews are off'}</a>`
+      `<a href="#repositories" data-state="${autoReviewOn ? 'on' : 'off'}">${autoReviewOn ? `Automatic reviews on in ${e(autoReviewOn)} of ${e(plural(repositories, 'repository', 'repositories'))}` : 'Automatic reviews are off'}</a>`
     );
   }
   return chips.join('');
 }
 
-const CHART_LIMIT = 40;
+/** "26–50 of 312" with links to the other pages. Nothing when all fits on one. */
+export function pager(view, list, total, size) {
+  const pages = Math.ceil(total / size);
+  if (pages <= 1) return '';
+  const { page } = list;
+  const link = (to, label, attributes = '') => `<a href="${e(listHash(view, { ...list, page: to }))}" ${attributes}>${label}</a>`;
+  const step = (to, label, name) =>
+    to >= 1 && to <= pages ? link(to, label, `class="btn" rel="${name}"`) : `<span class="btn" aria-disabled="true">${label}</span>`;
+  const numbers = pageNumbers(page, pages)
+    .map((n) => (n === null ? '<span class="gap">…</span>' : link(n, n, `aria-label="Page ${n}"${n === page ? ' aria-current="page"' : ''}`)))
+    .join('');
+  return `<nav class="pager" aria-label="Pages">
+    <p>${(page - 1) * size + 1}–${Math.min(page * size, total)} of ${e(total)}</p>
+    <div>${step(page - 1, 'Previous', 'prev')}<span class="pages">${numbers}</span>${step(page + 1, 'Next', 'next')}</div>
+  </nav>`;
+}
 
 /** One bar per scored pull request, oldest to newest. Each bar opens its report. */
 export function riskTimeline(prs) {
   const scored = prs
     .map((pr) => ({ pr, session: pr.reviewSessions?.[0] }))
     .filter(({ session }) => session?.status === 'COMPLETED' && typeof session.riskScore === 'number')
-    .sort((a, b) => new Date(a.session.createdAt) - new Date(b.session.createdAt))
-    .slice(-CHART_LIMIT);
+    .sort((a, b) => new Date(a.session.createdAt) - new Date(b.session.createdAt));
 
   if (scored.length === 0) {
     return '<p class="chart-empty">Each reviewed pull request appears here as a bar, as tall as its risk.</p>';
@@ -274,7 +293,9 @@ function whatChanged(session) {
     .join('')}</ul></section>`;
 }
 
-export function report(session, history, filter) {
+const RUNS_SHOWN = 6;
+
+export function report(session, history, filter, back = '#pull-requests') {
   const pr = session.pullRequest;
   const verdict = verdictOf(session);
   const comments = session.comments ?? [];
@@ -325,13 +346,18 @@ export function report(session, history, filter) {
         .join('')}</ul></nav>`
     : '';
 
+  const runItems = history.map(
+    (run) => `<li><a href="#review/${e(run.id)}" ${run.id === session.id ? 'aria-current="true"' : ''}><span>${e(relativeTime(run.createdAt))}</span><b>${typeof run.riskScore === 'number' ? e(run.riskScore) : e(verdictOf(run).label)}</b></a></li>`
+  );
+  const older = runItems.slice(RUNS_SHOWN);
+  const olderOpen = history.findIndex((run) => run.id === session.id) >= RUNS_SHOWN;
   const runs = history.length > 1
-    ? `<nav aria-label="Review runs"><h2>Runs</h2><ul>${history
-        .map((run) => `<li><a href="#review/${e(run.id)}" ${run.id === session.id ? 'aria-current="true"' : ''}><span>${e(relativeTime(run.createdAt))}</span><b>${typeof run.riskScore === 'number' ? e(run.riskScore) : e(verdictOf(run).label)}</b></a></li>`)
-        .join('')}</ul></nav>`
+    ? `<nav aria-label="Review runs"><h2>Runs</h2><ul>${runItems.slice(0, RUNS_SHOWN).join('')}</ul>${
+        older.length ? `<details${olderOpen ? ' open' : ''}><summary>${older.length} older</summary><ul>${older.join('')}</ul></details>` : ''
+      }</nav>`
     : '';
 
-  return `<a class="back" href="#pull-requests">${icon('back')}Pull requests</a>
+  return `<a class="back" href="${e(back)}">${icon('back')}Pull requests</a>
     <header class="report-head">
       <div><h1 tabindex="-1"><span class="num">#${e(pr.number)}</span> ${e(pr.title)}</h1>
         <p class="row-meta"><span>${e(pr.repository.fullName)}</span><span>${e(pr.author)}</span><span><code>${e(pr.headBranch)} → ${e(pr.baseBranch)}</code></span></p></div>
