@@ -3,6 +3,7 @@ import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { connectDatabase, disconnectDatabase } from './db/prisma.js';
 import { GitHubService } from './modules/github/github.service.js';
+import { startMissedDeliveryChecks } from './webhooks/missed-deliveries.js';
 import { ReviewWorker } from './workers/review.worker.js';
 
 const worker = ReviewWorker.getInstance();
@@ -55,6 +56,7 @@ async function bootstrap(): Promise<void> {
         { port: env.PORT, env: env.NODE_ENV },
         'Preglance API is listening'
       );
+      startMissedDeliveryChecks();
     });
 
     server.requestTimeout = 60_000;

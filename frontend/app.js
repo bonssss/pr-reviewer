@@ -8,6 +8,7 @@ const $ = (id) => document.getElementById(id);
 
 const TABS = ['overview', 'pull-requests', 'repositories'];
 const POLL_MS = 6000;
+const EARLY_GATE_MS = 1200;
 
 const AUTH_ERROR_MESSAGES = {
   state: 'Your sign-in link expired or was already used. Connect GitHub again.',
@@ -37,13 +38,19 @@ async function init() {
   bindEvents();
 
   const authError = consumeAuthError();
+  // A server that sleeps when idle can take a minute to answer. Someone who was
+  // signed in sees a wake-up screen; anyone else should not wait to read the page.
+  const early = authError || remember('signed-in') ? null : setTimeout(showGate, EARLY_GATE_MS);
   let user;
   try {
     user = await api.me();
   } catch (error) {
+    if (error.status === 401) remember('signed-in', null);
     // 401 simply means signed out; anything else is worth explaining.
     showGate(authError ? AUTH_ERROR_MESSAGES[authError] || AUTH_ERROR_MESSAGES.auth_failed : error.status === 401 ? '' : error.message);
     return;
+  } finally {
+    clearTimeout(early);
   }
   if (!user) {
     showGate();
@@ -51,6 +58,8 @@ async function init() {
   }
 
   state.authenticated = true;
+  remember('signed-in', '1');
+  $('auth-gate').hidden = true;
   showUser(user);
   document.body.dataset.state = 'ready';
   $('shell').hidden = false;
@@ -87,6 +96,8 @@ function bindEvents() {
 const ACTIONS = {
   login: () => {
     window.location.href = '/api/auth/github';
+    // Still here after a moment: the server is probably waking up.
+    setTimeout(() => toast('Connecting. If the server was asleep, this can take up to a minute.', 'wait'), 2500);
   },
   skip: (_target, event) => {
     // The hash belongs to the router, so move focus by hand.
@@ -225,6 +236,7 @@ async function logout() {
     toast(error.message, 'error');
     return;
   }
+  remember('signed-in', null);
   // A full reload drops every cached record from memory.
   window.location.replace(window.location.pathname);
 }
@@ -495,7 +507,7 @@ function toast(message, kind = 'info') {
   el.textContent = message;
   el.dataset.kind = kind;
   $('toasts').append(el);
-  setTimeout(() => el.remove(), kind === 'error' ? 7000 : 3000);
+  setTimeout(() => el.remove(), { error: 7000, wait: 60_000 }[kind] ?? 3000);
 }
 
 function showTip(node) {
@@ -527,15 +539,22 @@ function readTheme() {
   }
 }
 
+/** Reads a small preference, or stores it when a value is given (null removes it). */
+function remember(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Private browsing: nothing is kept between visits.
+  }
+  return null;
+}
+
 function applyTheme(theme, save = false) {
   if (theme !== 'light' && theme !== 'dark') return;
   document.documentElement.dataset.theme = theme;
-  if (!save) return;
-  try {
-    localStorage.setItem('theme', theme);
-  } catch {
-    // Private browsing: the choice lasts for this page only.
-  }
+  if (save) remember('theme', theme);
 }
 
 void init();
