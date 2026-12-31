@@ -4,6 +4,8 @@ import { AIService } from '../src/modules/ai/ai.service.js';
 import { GitHubService } from '../src/modules/github/github.service.js';
 import { ReviewPublisherService } from '../src/modules/reviews/review-publisher.service.js';
 import { WALKTHROUGH_MARKER } from '../src/modules/reviews/review-markdown.js';
+import { env } from '../src/config/env.js';
+import { AIPromptBuilder } from '../src/modules/ai/ai.prompt.js';
 import { DiffParser } from '../src/utils/diff.parser.js';
 
 const INSTALL = 870001n;
@@ -161,6 +163,51 @@ describe('Reviews on GitHub', () => {
     expect(github.own()[0]!.body).not.toContain('Reviewing commit');
   });
 
+  it('lists files that were not reviewed and never approves a partial review', async () => {
+    const autoApprove = env.AUTO_APPROVE_PR;
+    env.AUTO_APPROVE_PR = true;
+    try {
+      const github = fakeGitHub();
+      const publish = async (commitSha: string, coverage: object) => {
+        const { id } = await session([], 'APPROVE', commitSha);
+        await prisma.reviewSession.update({ where: { id }, data: { rawAiResponse: { issues: [], ...coverage } } });
+        await ReviewPublisherService.publishReviewToGitHub(id);
+        return github.own()[0]!.body;
+      };
+      const unreviewedFiles = Array.from({ length: 22 }, (_, i) => ({ path: `src/big${i}.ts`, reason: 'did not fit' }));
+      const partial = await publish('part1', { unreviewedFiles, filesBeyondLimit: 5 });
+      expect(partial).toContain('Not reviewed (27)');
+      expect(partial).toContain('`src/big0.ts`: did not fit');
+      expect(partial).toContain('2 more, listed in the dashboard');
+      expect(partial).toContain('5 more changed files beyond the limit');
+      expect(partial).not.toContain('Ready to approve');
+      expect(github.createReview).not.toHaveBeenCalled();
+
+      const full = await publish('full2', { unreviewedFiles: [], filesBeyondLimit: 0 });
+      expect(full).not.toContain('Not reviewed');
+      expect(github.createReview).toHaveBeenCalledWith(expect.objectContaining({ event: 'APPROVE' }));
+    } finally {
+      env.AUTO_APPROVE_PR = autoApprove;
+    }
+  });
+
+  it('stores which files were not reviewed', async () => {
+    const { id } = await session([], 'COMMENT');
+    const diffSummary = DiffParser.parseGitHubFiles([
+      { filename: 'src/a.ts', status: 'modified', additions: 4, deletions: 1, changes: 5, patch: PATCH },
+      { filename: '.env', status: 'added', additions: 1, deletions: 0, changes: 1, patch: '+A=1' },
+    ]);
+    diffSummary.filesBeyondLimit = 7;
+    await AIService.reviewPullRequest({
+      reviewSessionId: id, prTitle: 'T', prNumber: 1, author: 'x', baseBranch: 'main', headBranch: 'f', diffSummary,
+    });
+    const saved = await prisma.reviewSession.findUniqueOrThrow({ where: { id } });
+    expect(saved.rawAiResponse).toMatchObject({
+      unreviewedFiles: [{ path: '.env', reason: expect.stringContaining('credentials') }],
+      filesBeyondLimit: 7,
+    });
+  });
+
   it('shows findings in the walkthrough when GitHub rejects the inline positions', async () => {
     const github = fakeGitHub({
       createReview: vi.fn(async () => {
@@ -184,6 +231,32 @@ describe('Reviews on GitHub', () => {
     expect(body).toContain('could not be completed');
     expect(body).not.toContain('Reviewing commit');
     expect(body).toContain('Searches by term.');
+  });
+});
+
+describe('Files that are not reviewed', () => {
+  const file = (filename: string, over: object = {}) => ({
+    filename, status: 'modified', additions: 1, deletions: 0, changes: 1, patch: '@@ -1 +1 @@\n+x', ...over,
+  });
+
+  it('reports what a person should check, not files skipped on purpose', () => {
+    const { files } = DiffParser.parseGitHubFiles([
+      file('src/ok.ts'),
+      file('package-lock.json'),
+      file('logo.png', { additions: 0, patch: undefined }),
+      file('src/old.ts', { status: 'removed' }),
+      file('src/moved.ts', { status: 'renamed', additions: 0, patch: undefined }),
+      file('.env'),
+      file('src/huge.ts', { additions: 9000, patch: undefined }),
+    ]);
+    expect(files.filter((f) => f.unreviewedReason).map((f) => f.filePath)).toEqual(['.env', 'src/huge.ts']);
+  });
+
+  it('separates files that do not fit the prompt', () => {
+    const { files } = DiffParser.parseGitHubFiles([file('big.ts', { patch: 'x'.repeat(500) }), file('small.ts')]);
+    const { blocks, omitted } = AIPromptBuilder.selectFiles(files, 200);
+    expect(omitted.map((f) => f.filePath)).toEqual(['big.ts']);
+    expect(blocks.join('')).toContain('small.ts');
   });
 });
 

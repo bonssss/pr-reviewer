@@ -8,7 +8,7 @@ import { prisma } from '../db/prisma.js';
 import { ReviewWorker } from '../workers/review.worker.js';
 import { GitHubService } from '../modules/github/github.service.js';
 
-const SUPPORTED_PR_ACTIONS = new Set(['opened', 'synchronize', 'reopened', 'closed']);
+const SUPPORTED_PR_ACTIONS = new Set(['opened', 'synchronize', 'reopened', 'ready_for_review', 'closed']);
 
 /** A webhook outcome, buffered so the delivery ledger is finalised first. */
 interface WebhookResult {
@@ -322,6 +322,12 @@ export class WebhookHandler {
     if (!env.ENABLE_AUTO_REVIEW || !dbRepo.autoReviewEnabled || !dbRepo.webhookActive) {
       logger.info({ repo: repo.full_name, pr: pr.number }, 'Auto review disabled for this repository');
       return { status: 200, body: { message: 'Auto review is disabled for this repository.' } };
+    }
+
+    // Drafts are reviewed once they are marked ready. Until then a review can
+    // still be started from the dashboard.
+    if (pr.draft) {
+      return { status: 200, body: { message: 'Draft pull request; review waits until it is ready.' } };
     }
 
     // 4. Without an installation we cannot authenticate against GitHub.

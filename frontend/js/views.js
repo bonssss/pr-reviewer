@@ -293,6 +293,17 @@ function whatChanged(session) {
     .join('')}</ul></section>`;
 }
 
+/** Files the reviewer did not read. Older reviews did not record this. */
+function notReviewed(session) {
+  const listed = session.rawAiResponse?.unreviewedFiles ?? [];
+  const beyond = session.rawAiResponse?.filesBeyondLimit ?? 0;
+  const total = listed.length + beyond;
+  if (session.status !== 'COMPLETED' || !total) return '';
+  const rows = listed.map((file) => `<li><div><code>${e(file.path)}</code></div><p>${e(file.reason)}</p></li>`);
+  if (beyond) rows.push(`<li><div>${e(plural(beyond, 'more file'))}</div><p>beyond the limit on files per review</p></li>`);
+  return `<section class="changes"><h2>Not reviewed (${e(total)})</h2><p>Check ${total === 1 ? 'this file' : 'these files'} yourself before you merge.</p><ul class="rows">${rows.join('')}</ul></section>`;
+}
+
 const RUNS_SHOWN = 6;
 
 export function report(session, history, filter, back = '#pull-requests') {
@@ -303,6 +314,7 @@ export function report(session, history, filter, back = '#pull-requests') {
   const files = groupByFile(comments.filter((comment) => filter === 'ALL' || comment.severity === filter));
   const band = riskBand(session.riskScore);
   const done = session.status === 'COMPLETED';
+  const skipped = notReviewed(session);
 
   // The API posts one review per commit and model, so do not offer a second.
   const postedElsewhere = history.some(
@@ -365,11 +377,12 @@ export function report(session, history, filter, back = '#pull-requests') {
         <button class="btn btn-primary" data-action="rerun" data-pr-id="${e(session.prId)}" ${isRunning(session) ? 'disabled' : ''}>${icon('rerun')}Review again</button></div>
     </header>
     <section class="slab outcome" data-outcome="${verdict.id}" aria-label="Outcome">
-      <div class="outcome-text"><p class="outcome-verdict" data-verdict="${verdict.id}">${icon(verdict.id)}${VERDICT_SENTENCE[verdict.id]}</p>
+      <div class="outcome-text"><p class="outcome-verdict" data-verdict="${verdict.id}">${icon(verdict.id)}${skipped && (verdict.id === 'approve' || verdict.id === 'comment') ? 'Only partly reviewed' : VERDICT_SENTENCE[verdict.id]}</p>
         <p class="outcome-summary">${prose(summary)}</p>
         <p class="row-meta">${facts.filter(Boolean).map((fact) => `<span>${fact}</span>`).join('')}</p></div>
       ${band.id === 'none' ? '' : `<div class="outcome-risk">${riskMeter(session.riskScore)}<p>${band.label} risk</p></div>`}
     </section>
+    ${skipped}
     ${whatChanged(session)}
     <div class="report-body">
       ${nav || runs ? `<aside>${nav}${runs}</aside>` : ''}

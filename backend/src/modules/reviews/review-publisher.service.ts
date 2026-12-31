@@ -3,7 +3,7 @@ import { logger } from '../../config/logger.js';
 import { env } from '../../config/env.js';
 import { GitHubService } from '../github/github.service.js';
 import { DiffParser } from '../../utils/diff.parser.js';
-import { StructuredReviewOutput } from '../ai/ai.types.js';
+import { StoredReviewOutput } from '../ai/ai.types.js';
 import {
   WALKTHROUGH_MARKER,
   failedStatus,
@@ -269,7 +269,10 @@ export class ReviewPublisherService {
     const publishedCommentIds: string[] = [];
     const skippedReasons: string[] = [];
     const unplaced: typeof session.comments = [];
-    const answer = (session.rawAiResponse ?? {}) as Partial<StructuredReviewOutput>;
+    const answer = (session.rawAiResponse ?? {}) as Partial<StoredReviewOutput>;
+    const unreviewedFiles = answer.unreviewedFiles ?? [];
+    const filesBeyondLimit = answer.filesBeyondLimit ?? 0;
+    const partial = unreviewedFiles.length + filesBeyondLimit > 0;
 
     for (const comment of session.comments) {
       if (filesInDiff && !filesInDiff.has(comment.filePath)) {
@@ -348,6 +351,8 @@ export class ReviewPublisherService {
         changes: answer.walkthrough ?? [],
         findings: session.comments,
         unplaced: withDetails,
+        unreviewedFiles,
+        filesBeyondLimit,
         executionTimeMs: session.executionTimeMs,
       });
 
@@ -364,7 +369,8 @@ export class ReviewPublisherService {
     if (duplicate) return duplicate;
 
     let event: 'APPROVE' | 'REQUEST_CHANGES' | 'COMMENT' = 'COMMENT';
-    if (session.recommendation === 'APPROVE' && env.AUTO_APPROVE_PR) {
+    // Never approve code on GitHub that nobody has read.
+    if (session.recommendation === 'APPROVE' && env.AUTO_APPROVE_PR && !partial) {
       event = 'APPROVE';
     } else if (session.recommendation === 'REQUEST_CHANGES') {
       event = 'REQUEST_CHANGES';
@@ -380,7 +386,10 @@ export class ReviewPublisherService {
           commitId: session.commitSha,
           event,
           body: walkthroughSaved
-            ? formatReviewBody(inlineComments.length, session.recommendation)
+            ? formatReviewBody(
+                inlineComments.length,
+                partial && session.recommendation === 'APPROVE' ? 'COMMENT' : session.recommendation
+              )
             : walkthrough(unplaced),
           comments: inlineComments,
         });

@@ -118,6 +118,18 @@ describe('Dashboard frontend helpers', () => {
     expect(html).not.toContain('<img');
   });
 
+  it('names the files that were not reviewed instead of calling the pull request ready', () => {
+    const page = (rawAiResponse: unknown) =>
+      report(session({ status: 'COMPLETED', recommendation: 'APPROVE', rawAiResponse, pullRequest: pr(), comments: [] }), [], 'ALL');
+    const html = page({ unreviewedFiles: [{ path: 'src/<b>.ts', reason: 'did not fit' }], filesBeyondLimit: 3 });
+    expect(html).toContain('Not reviewed (4)');
+    expect(html).toContain('src/&lt;b&gt;.ts');
+    expect(html).toContain('Only partly reviewed');
+    expect(html).not.toContain('Ready to approve');
+    expect(page({})).toContain('Ready to approve');
+    expect(page({})).not.toContain('Not reviewed');
+  });
+
   it('folds away older runs of a pull request', () => {
     const runs = Array.from({ length: 9 }, (_, i) => session({ id: `run-${i}` }));
     const page = (id: string) => report(session({ id, pullRequest: pr(), comments: [] }), runs, 'ALL');

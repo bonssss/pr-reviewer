@@ -301,6 +301,15 @@ export class ReviewWorker extends EventEmitter {
       );
 
       const diffSummary: ParsedDiffSummary = DiffParser.parseGitHubFiles(files);
+      if (files.length >= env.MAX_DIFF_FILES) {
+        const { changed_files: changedFiles } = await GitHubService.getPullRequestDetails(
+          owner,
+          repo,
+          job.pullNumber,
+          job.installationId
+        );
+        diffSummary.filesBeyondLimit = Math.max(0, changedFiles - files.length);
+      }
 
       const dbPr = await prisma.pullRequest.findFirst({
         where: {

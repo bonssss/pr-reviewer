@@ -10,6 +10,7 @@ import {
   StructuredReviewOutput,
   ReviewIssue,
   ReviewExecutionResult,
+  StoredReviewOutput,
 } from './ai.types.js';
 
 export class AIService {
@@ -183,6 +184,24 @@ export class AIService {
         .filter((entry) => entry.files.length > 0),
     };
 
+    // The offline engine reads every file, so the prompt size does not apply to it.
+    const omitted = usedHeuristic
+      ? []
+      : AIPromptBuilder.selectFiles(diffSummary.files, env.MAX_DIFF_CHARACTERS).omitted;
+    const stored: StoredReviewOutput = {
+      ...rawOutput,
+      unreviewedFiles: [
+        ...omitted.map((file) => ({
+          path: file.filePath,
+          reason: 'did not fit in the review size limit',
+        })),
+        ...diffSummary.files.flatMap((file) =>
+          file.unreviewedReason ? [{ path: file.filePath, reason: file.unreviewedReason }] : []
+        ),
+      ],
+      filesBeyondLimit: diffSummary.filesBeyondLimit ?? 0,
+    };
+
     const criticalIssues = validIssues.filter((i) => i.severity === 'CRITICAL').length;
     const highIssues = validIssues.filter((i) => i.severity === 'HIGH').length;
     const mediumIssues = validIssues.filter((i) => i.severity === 'MEDIUM').length;
@@ -219,7 +238,7 @@ export class AIService {
           completionTokens,
           totalTokens,
           executionTimeMs,
-          rawAiResponse: rawOutput as unknown as object,
+          rawAiResponse: stored as unknown as object,
         },
       });
 
